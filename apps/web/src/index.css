@@ -1,0 +1,96 @@
+@import "leaflet/dist/leaflet.css";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --sepal-l447: #82856c;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    caret-color: #141715;
+  }
+
+  body {
+    background-color: #f7f6f2;
+    color: #141715;
+    font-family: "Plus Jakarta Sans", "Noto Sans Devanagari", "Noto Sans Bengali", -apple-system,
+      BlinkMacSystemFont, system-ui, sans-serif;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background-color: #e4e6dc;
+    color: #141715;
+  }
+
+  :focus-visible {
+    outline: 2px solid #0d0f0e;
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.btn-press {
+  transition:
+    transform 140ms var(--ease-out),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.btn-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.leaflet-container {
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+  background-color: #eff0e9;
+}
+
+.frostline-map-marker {
+  background: transparent;
+  border: none;
+}
+
+.leaflet-popup-content-wrapper {
+  border-radius: 14px;
+  border: 1px solid #e2e0d8;
+  box-shadow: 0 8px 24px rgba(20, 23, 21, 0.12);
+  color: #141715;
+}
+
+.leaflet-popup-tip {
+  background: #ffffff;
+}
+
+@keyframes frostlinePulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.skeleton-shimmer {
+  animation: frostlinePulse 1.5s var(--ease-out) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

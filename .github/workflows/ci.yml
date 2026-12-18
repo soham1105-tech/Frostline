@@ -1,0 +1,74 @@
+name: FROSTLINE CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  api:
+    name: API Lint, Migrations & Pytest (PostGIS)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4-alpine
+        env:
+          POSTGRES_DB: frostline_test
+          POSTGRES_USER: frostline
+          POSTGRES_PASSWORD: frostline_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U frostline -d frostline_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      FROSTLINE_ENV: test
+      DATABASE_URL: postgresql+asyncpg://frostline:frostline_ci_password@localhost:5432/frostline_test
+      DATABASE_URL_SYNC: postgresql+psycopg://frostline:frostline_ci_password@localhost:5432/frostline_test
+      JWT_SECRET_KEY: ci-test-secret-key-with-at-least-thirty-two-bytes-length
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Install API dependencies
+        working-directory: apps/api
+        run: uv sync --extra dev
+      - name: Lint API with Ruff
+        working-directory: apps/api
+        run: uv run ruff check src tests
+      - name: Run Alembic migrations
+        working-directory: apps/api
+        run: uv run alembic upgrade head
+      - name: Run Pytest suite
+        working-directory: apps/api
+        run: uv run pytest -v
+
+  web:
+    name: Web Typecheck, Lint, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install Web dependencies
+        working-directory: apps/web
+        run: npm ci
+      - name: Typecheck
+        working-directory: apps/web
+        run: npm run typecheck
+      - name: Lint
+        working-directory: apps/web
+        run: npm run lint
+      - name: Unit tests
+        working-directory: apps/web
+        run: npm run test
+      - name: Production PWA build
+        working-directory: apps/web
+        run: npm run build

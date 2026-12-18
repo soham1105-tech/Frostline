@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgis/postgis:16-3.4-alpine
+    container_name: frostline-postgis
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-frostline}
+      POSTGRES_USER: ${POSTGRES_USER:-frostline}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-frostline_dev_change_me}
+    ports:
+      - "${POSTGRES_PORT:-5439}:5432"
+    volumes:
+      - frostline_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-frostline} -d ${POSTGRES_DB:-frostline}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  frostline_pgdata:

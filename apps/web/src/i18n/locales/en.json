@@ -1,0 +1,102 @@
+{
+  "app": {
+    "name": "FROSTLINE",
+    "tagline": "Predict. Prepare. Protect.",
+    "region": "Lahaul-Spiti, Himachal Pradesh",
+    "online": "Online",
+    "offline": "Offline Mode",
+    "signOut": "Sign Out",
+    "signIn": "Sign In",
+    "register": "Create Account"
+  },
+  "nav": {
+    "warnings": "Warnings",
+    "report": "Report",
+    "myReports": "My Reports",
+    "helpChat": "Help Chat",
+    "commandMap": "Map",
+    "operations": "Operations",
+    "resources": "Resources",
+    "digitalTwin": "Digital Twin",
+    "visualIntel": "Visual Intel",
+    "assistant": "FROSTLINE AI"
+  },
+  "citizen": {
+    "welcomeTitle": "Local Winter Safety & Help",
+    "welcomeSubtitle": "Check road conditions, local warnings, or report a shortage or blocked road — works even offline.",
+    "warningsHeading": "Current Warnings for Your Area",
+    "noWarnings": "No active warnings issued for your area right now.",
+    "reportHeading": "Report a Problem or Ask for Help",
+    "reportOfflineNote": "No internet? Your report is saved safely on this phone and sent automatically once signal returns.",
+    "categoryLabel": "What happened?",
+    "villageLabel": "Nearest village",
+    "severityLabel": "How urgent is this?",
+    "titleLabel": "Short summary",
+    "detailsLabel": "Details (location landmark, people affected)",
+    "submitReport": "Submit Report",
+    "queueHeading": "Saved Offline Queue",
+    "syncNow": "Sync Now",
+    "unverifiedNotice": "Community report — awaiting field team verification",
+    "statusCalm": "No urgent warnings issued right now",
+    "statusUrgent": "{{count}} active urgent warning(s) in your area",
+    "urgentAdvice": "Avoid mountain pass travel, conserve heating fuel, and use the help button below if your village needs urgent assistance.",
+    "requestHelp": "Request Emergency Help",
+    "reportProblem": "Report Road or Shortage"
+  },
+  "categories": {
+    "blocked_road": "Blocked Road / Snowdrift",
+    "snowfall_hazard": "Heavy Snowfall / Avalanche Risk",
+    "infrastructure_damage": "Power / Bridge / Telecom Damage",
+    "food_shortage": "Food Shortage",
+    "water_shortage": "Drinking Water Shortage",
+    "fuel_shortage": "Heating Fuel Shortage",
+    "medicine_shortage": "Essential Medicine Shortage",
+    "emergency_assistance": "Emergency Assistance Needed"
+  },
+  "voice": {
+    "speak": "Speak",
+    "listening": "Listening...",
+    "stopListening": "Stop listening",
+    "listen": "Listen",
+    "stopReading": "Stop",
+    "unsupported": "Voice input is not supported in this browser.",
+    "offlineUnavailable": "Voice recognition needs internet — you can still type offline.",
+    "micDenied": "Microphone access was denied.",
+    "noSpeech": "No speech detected. Try again."
+  },
+  "chat": {
+    "citizenTitle": "Winter Help Assistant",
+    "citizenSubtitle": "Ask by typing or speaking in English, Hindi, or Bengali about local warnings and open roads.",
+    "citizenEmpty": "Ask about road conditions, weather alerts, or nearby village safety. You can type or tap Speak.",
+    "citizenPlaceholder": "Type or speak your winter safety question...",
+    "citizenUnconfigured": "Live AI replies are currently paused until the server connects to Amazon Bedrock. You can still view warnings and send offline reports.",
+    "send": "Send",
+    "newSession": "New Chat"
+  },
+  "visual": {
+    "snapButton": "Snap & Report Photo",
+    "title": "Snap Incident Photo",
+    "subtitle": "Photograph a blocked road, landslide, avalanche, or bridge damage. Works offline — GPS is captured only with your permission.",
+    "takePhoto": "Take or Choose Photograph",
+    "photoSelected": "Photo ready (EXIF stripped on server)",
+    "captureGps": "Capture My GPS Location",
+    "gpsRequired": "Location permission is required to match nearest road and village.",
+    "gpsCaptured": "GPS locked",
+    "gpsLowAccuracy": "Low GPS precision — command centre will flag location uncertainty.",
+    "categoryLabel": "What hazard do you see? (Optional)",
+    "descLabel": "Short note (Optional — type or speak)",
+    "submitPhoto": "Upload & Assess Incident",
+    "savedOffline": "Saved photo safely on this phone — will upload automatically when signal returns.",
+    "queueTitle": "Offline Photo Queue",
+    "categories": {
+      "snow_blocked_road": "Snow-Covered / Blocked Road",
+      "landslide_rockfall": "Landslide / Rockfall",
+      "avalanche_debris": "Avalanche Debris",
+      "damaged_bridge_infrastructure": "Damaged Bridge / Infrastructure",
+      "flooding": "Flooding / Water Overflow",
+      "fire_smoke": "Fire / Smoke",
+      "damaged_water_infrastructure": "Damaged Water Pipe / Tank",
+      "other_unknown": "Other / Unsure"
+    }
+  }
+}
