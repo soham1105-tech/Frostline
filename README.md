@@ -206,8 +206,8 @@ FROSTLINE/
 
 ### 1. Clone & start PostgreSQL + PostGIS
 ```bash
-git clone https://github.com/soham1105-tech/FROSTLINE.git
-cd FROSTLINE
+git clone https://github.com/soham1105-tech/Frostline.git
+cd Frostline
 docker compose -f docker/docker-compose.yml up -d --wait
 ```
 
