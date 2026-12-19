@@ -2,21 +2,24 @@
 
 from __future__ import annotations
 
+import hmac
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Header, Query, status
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from frostline.auth.dependencies import assert_district_scope, require_roles
 from frostline.core.config import get_settings
 from frostline.core.errors import AppError
+from frostline.core.security import decode_access_token
 from frostline.db.models import District, User, UserRole
 from frostline.db.session import get_db_session
 from frostline.geospatial.models import Settlement
 from frostline.weather.models import WeatherSnapshot
 from frostline.weather.schemas import (
     DistrictWeatherLatestResponse,
+    ScheduledWeatherSyncResponse,
     SettlementLatestWeatherResponse,
     WeatherHistoryResponse,
     WeatherSyncRequest,
@@ -25,6 +28,7 @@ from frostline.weather.schemas import (
 from frostline.weather.service import (
     classify_freshness,
     get_latest_snapshot_map,
+    sync_all_active_districts_weather,
     sync_district_weather,
     to_snapshot_response,
 )
@@ -54,6 +58,61 @@ async def trigger_weather_sync(
         district_code=district.code,
         settlement_codes=body.settlement_codes,
         actor=actor,
+        use_advisory_lock=True,
+    )
+
+
+@router.post("/scheduled-sync", response_model=ScheduledWeatherSyncResponse)
+async def trigger_scheduled_weather_sync(
+    authorization: str | None = Header(default=None, alias="Authorization"),
+    scheduler_token: str | None = Header(default=None, alias="X-Frostline-Scheduler-Token"),
+    session: AsyncSession = Depends(get_db_session),
+) -> ScheduledWeatherSyncResponse:
+    """EventBridge Scheduler / Admin single-leader weather sync across all active districts."""
+    settings = get_settings()
+    actor: User | None = None
+    trigger_source = "eventbridge_scheduler"
+
+    if scheduler_token is not None:
+        expected = settings.scheduler_shared_token
+        if not expected or not hmac.compare_digest(scheduler_token.strip(), expected):
+            raise AppError(
+                code="invalid_scheduler_token",
+                message="Invalid or unconfigured scheduler authentication token.",
+                status_code=status.HTTP_401_UNAUTHORIZED,
+            )
+    elif authorization and authorization.lower().startswith("bearer "):
+        import uuid
+
+        raw_token = authorization.split(" ", 1)[1].strip()
+        payload = decode_access_token(raw_token)
+        sub = payload.get("sub")
+        user_id = uuid.UUID(str(sub)) if sub else None
+        actor = await session.get(User, user_id) if user_id else None
+        if actor is None or not actor.is_active:
+            raise AppError(
+                code="invalid_token",
+                message="Authentication required.",
+                status_code=status.HTTP_401_UNAUTHORIZED,
+            )
+        if actor.role_enum != UserRole.ADMIN:
+            raise AppError(
+                code="insufficient_permissions",
+                message="Scheduled multi-district weather sync requires admin or scheduler auth.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+        trigger_source = "admin_manual_scheduled_sync"
+    else:
+        raise AppError(
+            code="authentication_required",
+            message="Provide X-Frostline-Scheduler-Token or Admin Bearer credentials.",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        )
+
+    return await sync_all_active_districts_weather(
+        session,
+        actor=actor,
+        trigger_source=trigger_source,
     )
 
 

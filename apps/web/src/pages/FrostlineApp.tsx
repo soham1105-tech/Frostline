@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -29,6 +29,10 @@ import { ProvenanceBadge } from "@/components/ProvenanceBadge";
 import { ResponderWorkspace } from "@/components/ResponderWorkspace";
 import { VisualIntelligenceWorkspace } from "@/components/VisualIntelligenceWorkspace";
 import { PrimaryButton, SkeletonBlock, TopographicBackdrop } from "@/components/ui/Primitives";
+import {
+  createOperationalEventStream,
+  type OperationalStreamStatus,
+} from "@/lib/operationalStream";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   ApiClientError,
@@ -91,6 +95,9 @@ export function FrostlineApp() {
   const [reports, setReports] = useState<CommunityReportItem[]>([]);
   const [scenarios, setScenarios] = useState<SimulationRunItem[]>([]);
   const [auditResult, setAuditResult] = useState<AuditVerificationResponse | null>(null);
+  const [streamStatus, setStreamStatus] = useState<OperationalStreamStatus>("stopped");
+  const [lastStreamSeq, setLastStreamSeq] = useState<number>(0);
+  const streamRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const healthQuery = useQuery({ queryKey: ["system", "health"], queryFn: fetchHealth, retry: 1 });
   const readyQuery = useQuery({ queryKey: ["system", "ready"], queryFn: fetchReadiness, retry: 1 });
@@ -132,6 +139,35 @@ export function FrostlineApp() {
   useEffect(() => {
     void refreshCommandData();
   }, [refreshCommandData]);
+
+  // District-scoped operational SSE stream for Responders, Commanders & Admins
+  useEffect(() => {
+    if (!session || session.user.role === "citizen") {
+      setStreamStatus("stopped");
+      return;
+    }
+    const controller = createOperationalEventStream({
+      districtCode,
+      accessToken: session.accessToken,
+      onStatusChange: setStreamStatus,
+      onEvent: (evt) => {
+        setLastStreamSeq((prev) => Math.max(prev, evt.sequence_no));
+        if (streamRefreshTimerRef.current) {
+          clearTimeout(streamRefreshTimerRef.current);
+        }
+        streamRefreshTimerRef.current = setTimeout(() => {
+          void refreshCommandData();
+        }, 400);
+      },
+    });
+    return () => {
+      controller.stop();
+      if (streamRefreshTimerRef.current) {
+        clearTimeout(streamRefreshTimerRef.current);
+        streamRefreshTimerRef.current = null;
+      }
+    };
+  }, [session, districtCode, refreshCommandData]);
 
   async function handleAuthSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -198,6 +234,40 @@ export function FrostlineApp() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {session && !isCitizen && streamStatus !== "stopped" && (
+              <span
+                role="status"
+                aria-live="polite"
+                title={
+                  lastStreamSeq > 0
+                    ? `Operational event stream (${streamStatus}) — cursor #${lastStreamSeq}`
+                    : `Operational event stream (${streamStatus})`
+                }
+                className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium lg:inline-flex ${
+                  streamStatus === "live"
+                    ? "border-sepal-border bg-sepal-soft/60 text-sepal-ink"
+                    : "border-amber-300 bg-amber-50 text-amber-950"
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    streamStatus === "live" ? "bg-emerald-600" : "bg-amber-500"
+                  }`}
+                />
+                <span>
+                  {streamStatus === "live"
+                    ? "Live Ops"
+                    : streamStatus === "offline"
+                      ? "Ops Offline"
+                      : "Syncing Ops"}
+                </span>
+                {lastStreamSeq > 0 && (
+                  <span className="font-mono text-[10px] tabular-nums opacity-75">
+                    #{lastStreamSeq}
+                  </span>
+                )}
+              </span>
+            )}
             <OfflineIndicator />
             <LanguageSwitcher />
             {session && (

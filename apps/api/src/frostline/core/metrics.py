@@ -22,6 +22,23 @@ class SchedulerMetrics:
 
 
 @dataclass
+class AgentMetrics:
+    total_invocations: int = 0
+    bedrock_successes: int = 0
+    deterministic_fallbacks: int = 0
+    guardrail_blocks: int = 0
+    output_guardrail_corrections: int = 0
+    retries_total: int = 0
+    throttles_total: int = 0
+    timeouts_total: int = 0
+    failures_total: int = 0
+    tool_calls_total: int = 0
+    estimated_input_tokens_total: int = 0
+    estimated_output_tokens_total: int = 0
+    last_invocation_at: str | None = None
+
+
+@dataclass
 class MetricsRegistry:
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     _lock: Lock = field(default_factory=Lock)
@@ -32,6 +49,7 @@ class MetricsRegistry:
     )
     _errors_total: int = 0
     scheduler: SchedulerMetrics = field(default_factory=SchedulerMetrics)
+    agent: AgentMetrics = field(default_factory=AgentMetrics)
 
     def record_http(self, *, route_key: str, status_code: int, duration_ms: float) -> None:
         with self._lock:
@@ -55,6 +73,39 @@ class MetricsRegistry:
                 self.scheduler.consecutive_failures += 1
                 self.scheduler.last_status = "error"
                 self.scheduler.last_error = (error or "unknown_error")[:200]
+
+    def record_agent_event(
+        self,
+        *,
+        outcome: str,
+        tool_calls: int = 0,
+        retries: int = 0,
+        input_tokens: int = 0,
+        output_tokens: int = 0,
+        output_guardrail_hits: int = 0,
+    ) -> None:
+        with self._lock:
+            self.agent.total_invocations += 1
+            self.agent.tool_calls_total += tool_calls
+            self.agent.retries_total += retries
+            self.agent.estimated_input_tokens_total += input_tokens
+            self.agent.estimated_output_tokens_total += output_tokens
+            self.agent.output_guardrail_corrections += output_guardrail_hits
+            self.agent.last_invocation_at = datetime.now(UTC).isoformat()
+            if outcome == "bedrock_success":
+                self.agent.bedrock_successes += 1
+            elif outcome == "deterministic_fallback":
+                self.agent.deterministic_fallbacks += 1
+            elif outcome == "guardrail_blocked":
+                self.agent.guardrail_blocks += 1
+            elif outcome == "throttled":
+                self.agent.throttles_total += 1
+                self.agent.failures_total += 1
+            elif outcome == "timeout":
+                self.agent.timeouts_total += 1
+                self.agent.failures_total += 1
+            else:
+                self.agent.failures_total += 1
 
     @staticmethod
     def _percentile(samples: list[float], pct: float) -> float:
@@ -94,6 +145,21 @@ class MetricsRegistry:
                     "last_run_at": self.scheduler.last_run_at,
                     "last_status": self.scheduler.last_status,
                     "last_error": self.scheduler.last_error,
+                },
+                "agent": {
+                    "total_invocations": self.agent.total_invocations,
+                    "bedrock_successes": self.agent.bedrock_successes,
+                    "deterministic_fallbacks": self.agent.deterministic_fallbacks,
+                    "guardrail_blocks": self.agent.guardrail_blocks,
+                    "output_guardrail_corrections": self.agent.output_guardrail_corrections,
+                    "retries_total": self.agent.retries_total,
+                    "throttles_total": self.agent.throttles_total,
+                    "timeouts_total": self.agent.timeouts_total,
+                    "failures_total": self.agent.failures_total,
+                    "tool_calls_total": self.agent.tool_calls_total,
+                    "estimated_input_tokens_total": self.agent.estimated_input_tokens_total,
+                    "estimated_output_tokens_total": self.agent.estimated_output_tokens_total,
+                    "last_invocation_at": self.agent.last_invocation_at,
                 },
                 "db_pool": db_pool or {},
             }

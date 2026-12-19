@@ -1,0 +1,90 @@
+{
+  "region": "ap-south-1",
+  "snsAlarmTopicPlaceholder": "arn:aws:sns:ap-south-1:${AWS_ACCOUNT_ID}:frostline-sre-alarms",
+  "alarms": [
+    {
+      "AlarmName": "frostline-api-5xx-high",
+      "AlarmDescription": "Triggers when FROSTLINE API returns >= 5 server errors over 5 minutes.",
+      "Namespace": "FROSTLINE/API",
+      "MetricName": "ServerErrors",
+      "Dimensions": [{ "Name": "Environment", "Value": "production" }],
+      "Statistic": "Sum",
+      "Period": 300,
+      "EvaluationPeriods": 1,
+      "Threshold": 5,
+      "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+      "TreatMissingData": "notBreaching",
+      "RunbookRef": "docs/OBSERVABILITY.md#alarm-api-5xx"
+    },
+    {
+      "AlarmName": "frostline-api-p95-latency-high",
+      "AlarmDescription": "Triggers when API p95 latency exceeds 1500 ms for 2 consecutive 5-minute windows.",
+      "Namespace": "FROSTLINE/API",
+      "MetricName": "LatencyMs",
+      "Dimensions": [{ "Name": "Environment", "Value": "production" }],
+      "ExtendedStatistic": "p95",
+      "Period": 300,
+      "EvaluationPeriods": 2,
+      "Threshold": 1500,
+      "ComparisonOperator": "GreaterThanThreshold",
+      "TreatMissingData": "notBreaching",
+      "RunbookRef": "docs/OBSERVABILITY.md#alarm-api-latency"
+    },
+    {
+      "AlarmName": "frostline-outbox-dlq-nonzero",
+      "AlarmDescription": "Triggers immediately when any domain event lands in dead_letter or SQS DLQ.",
+      "Namespace": "AWS/SQS",
+      "MetricName": "ApproximateNumberOfMessagesVisible",
+      "Dimensions": [{ "Name": "QueueName", "Value": "frostline-events-dlq" }],
+      "Statistic": "Maximum",
+      "Period": 60,
+      "EvaluationPeriods": 1,
+      "Threshold": 1,
+      "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+      "TreatMissingData": "notBreaching",
+      "RunbookRef": "docs/OBSERVABILITY.md#alarm-dlq-replay"
+    },
+    {
+      "AlarmName": "frostline-rds-connections-high",
+      "AlarmDescription": "Triggers when PostgreSQL/PostGIS active connections exceed 80% of instance limit.",
+      "Namespace": "AWS/RDS",
+      "MetricName": "DatabaseConnections",
+      "Dimensions": [{ "Name": "DBInstanceIdentifier", "Value": "frostline-prod-pg" }],
+      "Statistic": "Maximum",
+      "Period": 300,
+      "EvaluationPeriods": 2,
+      "Threshold": 80,
+      "ComparisonOperator": "GreaterThanThreshold",
+      "TreatMissingData": "missing",
+      "RunbookRef": "docs/OBSERVABILITY.md#alarm-rds-health"
+    },
+    {
+      "AlarmName": "frostline-rds-free-storage-low",
+      "AlarmDescription": "Triggers when RDS free storage drops below 5 GB.",
+      "Namespace": "AWS/RDS",
+      "MetricName": "FreeStorageSpace",
+      "Dimensions": [{ "Name": "DBInstanceIdentifier", "Value": "frostline-prod-pg" }],
+      "Statistic": "Minimum",
+      "Period": 300,
+      "EvaluationPeriods": 1,
+      "Threshold": 5368709120,
+      "ComparisonOperator": "LessThanThreshold",
+      "TreatMissingData": "missing",
+      "RunbookRef": "docs/OBSERVABILITY.md#alarm-rds-health"
+    },
+    {
+      "AlarmName": "frostline-weather-scheduler-failures",
+      "AlarmDescription": "Triggers when scheduled weather ingestion fails >= 2 consecutive cycles.",
+      "Namespace": "FROSTLINE/Weather",
+      "MetricName": "SchedulerFailures",
+      "Dimensions": [{ "Name": "Environment", "Value": "production" }],
+      "Statistic": "Sum",
+      "Period": 1800,
+      "EvaluationPeriods": 2,
+      "Threshold": 1,
+      "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+      "TreatMissingData": "notBreaching",
+      "RunbookRef": "docs/OBSERVABILITY.md#alarm-weather-stale"
+    }
+  ]
+}

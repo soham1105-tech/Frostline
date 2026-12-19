@@ -35,6 +35,19 @@ class WeatherSyncResponse(BaseModel):
     synced_settlements: list[str]
     errors: list[WeatherSyncErrorItem]
     synced_at: datetime
+    skipped_locked: bool = False
+    stale_settlements_count: int = 0
+
+
+class ScheduledWeatherSyncResponse(BaseModel):
+    trigger_source: str
+    active_districts_count: int
+    total_synced: int
+    total_failed: int
+    total_skipped_locked: int
+    total_stale_settlements: int
+    executed_at: datetime
+    districts: list[WeatherSyncResponse]
 
 
 class WeatherSnapshotResponse(BaseModel):

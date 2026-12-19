@@ -14,6 +14,9 @@ from frostline.core.errors import AppError
 from frostline.core.provenance import DataProvenance
 from frostline.db.models import District, User, UserRole
 from frostline.db.session import get_db_session
+from frostline.events.broker import operational_broker
+from frostline.events.models import EventSeverity
+from frostline.events.publisher import enqueue_domain_event
 from frostline.geospatial.models import MountainPass, RoadSegment, Settlement, SupplyDepot
 from frostline.isolation.router import compute_district_isolation
 from frostline.resources.engine import evaluate_settlement_survival
@@ -247,7 +250,23 @@ async def upsert_settlement_inventory(
             "reason": body.reason,
         },
     )
+    inv_evt = await enqueue_domain_event(
+        session,
+        event_type="resource.inventory_updated",
+        district_code=settlement.district_code,
+        aggregate_type="settlement_inventory",
+        aggregate_id=settlement_code,
+        severity=EventSeverity.INFO,
+        provenance=body.provenance,
+        actor_user_id=actor.id,
+        payload={
+            "settlement_code": settlement_code,
+            "categories": [i.category.value for i in body.items],
+            "source": body.source,
+        },
+    )
     await session.commit()
+    operational_broker.notify(settlement.district_code, inv_evt.sequence_no)
     return updated
 
 

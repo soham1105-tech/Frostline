@@ -1,15 +1,21 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import type {
+  BlockedRoadDetectionItem,
   CommunityReportItem,
   DistrictNetworkGeoJson,
   IsolationItem,
+  SettlementGeospatialRiskItem,
 } from "@/lib/api";
 
 interface HimalayanMapProps {
   geojson: DistrictNetworkGeoJson | null;
   isolation: IsolationItem[];
   reports: CommunityReportItem[];
+  riskZones?: SettlementGeospatialRiskItem[];
+  blockedRoads?: BlockedRoadDetectionItem[];
+  highlightedRouteSegments?: { primary: string[]; alternative: string[] } | null;
+  showRiskHalos?: boolean;
   selectedSettlementCode?: string | null;
   onSelectSettlement?: (code: string) => void;
   heightClass?: string;
@@ -97,6 +103,10 @@ export function HimalayanMap({
   geojson,
   isolation,
   reports,
+  riskZones = [],
+  blockedRoads = [],
+  highlightedRouteSegments = null,
+  showRiskHalos = true,
   selectedSettlementCode,
   onSelectSettlement,
   heightClass = "h-[360px] sm:h-[480px] lg:h-[540px]",
@@ -177,7 +187,36 @@ export function HimalayanMap({
     group.clearLayers();
 
     const isoByCode = new Map(isolation.map((i) => [i.settlement_code, i]));
+    const suspectedBlockSet = new Set(
+      blockedRoads
+        .filter((b) => b.detection_state === "suspected_blocked_unverified")
+        .map((b) => b.segment_code)
+    );
+    const primarySegSet = new Set(highlightedRouteSegments?.primary ?? []);
+    const altSegSet = new Set(highlightedRouteSegments?.alternative ?? []);
     const boundsPoints: [number, number][] = [];
+
+    if (showRiskHalos && riskZones.length > 0) {
+      for (const zone of riskZones) {
+        const fill = riskFill(zone.risk_band);
+        L.circle([zone.latitude, zone.longitude], {
+          radius: zone.risk_radius_m,
+          color: fill,
+          weight: 1.2,
+          opacity: 0.45,
+          fillColor: fill,
+          fillOpacity: zone.risk_band === "critical" ? 0.16 : zone.risk_band === "high" ? 0.12 : 0.07,
+          interactive: true,
+        })
+          .bindPopup(
+            `<strong>${escapeHtml(zone.settlement_name)} Risk Zone</strong><br/>` +
+              `Composite Geospatial Risk: <b>${escapeHtml(zone.composite_geospatial_risk_score)}/100 (${escapeHtml(zone.risk_band)})</b><br/>` +
+              `Evacuation: <b>${escapeHtml(zone.evacuation_feasibility.replaceAll("_", " "))}</b><br/>` +
+              `Exposed population: ${zone.exposed_population !== null ? escapeHtml(`${zone.exposed_population} (${zone.exposure_basis.replaceAll("_", " ")})`) : "Unrecorded"}`
+          )
+          .addTo(group);
+      }
+    }
 
     if (geojson) {
       for (const feat of geojson.features) {
@@ -187,17 +226,42 @@ export function HimalayanMap({
             ([lon, lat]) => [lat, lon] as [number, number]
           );
           coords.forEach((pt) => boundsPoints.push(pt));
+          const segCode = String(feat.properties.code ?? "");
           const opStatus = String(feat.properties.operational_status ?? "unknown");
+          const isSuspectedBlocked = suspectedBlockSet.has(segCode);
+          const isPrimaryRoute = primarySegSet.has(segCode);
+          const isAltRoute = !isPrimaryRoute && altSegSet.has(segCode);
+
           L.polyline(coords, {
-            color: corridorStroke(opStatus),
-            weight: opStatus === "closed" ? 4.5 : 3,
-            opacity: opStatus === "unknown" ? 0.72 : 0.95,
-            dashArray: opStatus === "unknown" ? "6 6" : undefined,
+            color: isPrimaryRoute
+              ? "#0D0F0E"
+              : isAltRoute
+                ? "#1D4ED8"
+                : isSuspectedBlocked
+                  ? "#B45309"
+                  : corridorStroke(opStatus),
+            weight: isPrimaryRoute ? 5.5 : isAltRoute ? 4 : opStatus === "closed" || isSuspectedBlocked ? 4.5 : 3,
+            opacity: isPrimaryRoute || isAltRoute ? 0.96 : opStatus === "unknown" ? 0.72 : 0.95,
+            dashArray: isAltRoute
+              ? "8 6"
+              : isSuspectedBlocked
+                ? "4 6"
+                : opStatus === "unknown"
+                  ? "6 6"
+                  : undefined,
           })
             .bindPopup(
               `<strong>${escapeHtml(feat.properties.name)}</strong><br/>` +
                 `${escapeHtml(feat.properties.highway_ref)} · ${escapeHtml(feat.properties.length_km)} km<br/>` +
-                `Corridor status: <b>${escapeHtml(opStatus)}</b>`
+                `Corridor status: <b>${escapeHtml(opStatus)}</b>` +
+                (isSuspectedBlocked
+                  ? `<br/><span style="color:#B45309;font-weight:600;">Suspected blockage reported (unverified)</span>`
+                  : "") +
+                (isPrimaryRoute
+                  ? `<br/><span style="color:#0D0F0E;font-weight:600;">Active primary evacuation corridor</span>`
+                  : isAltRoute
+                    ? `<br/><span style="color:#1D4ED8;font-weight:600;">Alternative evacuation detour</span>`
+                    : "")
             )
             .addTo(group);
         } else if (layer === "mountain_pass" && feat.geometry.type === "Point") {
@@ -270,7 +334,17 @@ export function HimalayanMap({
         )
         .addTo(group);
     }
-  }, [geojson, isolation, reports, selectedSettlementCode, onSelectSettlement]);
+  }, [
+    geojson,
+    isolation,
+    reports,
+    riskZones,
+    blockedRoads,
+    highlightedRouteSegments,
+    showRiskHalos,
+    selectedSettlementCode,
+    onSelectSettlement,
+  ]);
 
   return (
     <div className="overflow-hidden rounded-2xl border border-canvas-border bg-white shadow-instrument">
@@ -297,6 +371,11 @@ export function HimalayanMap({
           <span className="inline-flex items-center gap-1">
             <span className="inline-block h-2.5 w-2.5 rotate-45 border border-sepal bg-white" /> Pass
           </span>
+          {highlightedRouteSegments && highlightedRouteSegments.primary.length > 0 && (
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block h-1 w-4 rounded bg-[#0D0F0E]" /> Evac Route
+            </span>
+          )}
         </div>
       </div>
       <div

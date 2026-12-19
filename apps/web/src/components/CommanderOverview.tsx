@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   AlertTriangle,
   Box,
@@ -7,6 +7,7 @@ import {
   RefreshCw,
   ShieldAlert,
 } from "lucide-react";
+import { GeospatialIntelligencePanel } from "@/components/GeospatialIntelligencePanel";
 import { HimalayanMap } from "@/components/HimalayanMap";
 import { ProvenanceBadge } from "@/components/ProvenanceBadge";
 import { DepletionBar, PrimaryButton, SecondaryButton } from "@/components/ui/Primitives";
@@ -14,13 +15,17 @@ import { DepletionBar, PrimaryButton, SecondaryButton } from "@/components/ui/Pr
 const HimalayanTerrain3D = lazy(() => import("@/components/HimalayanTerrain3D"));
 import {
   evaluateAlerts,
+  fetchDistrictGeospatialIntelligence,
+  fetchSettlementEvacuationRoutes,
   triggerWeatherSync,
   type CommunityReportItem,
+  type DistrictGeospatialIntelligence,
   type DistrictNetworkGeoJson,
   type IsolationItem,
   type MountainPassItem,
   type OperationalActionItem,
   type OperationalAlertItem,
+  type SettlementEvacuationPlan,
   type SettlementSurvivalItem,
   type SimulationRunItem,
   type WeatherLatestItem,
@@ -62,6 +67,12 @@ export function CommanderOverview({
   const [mapMode, setMapMode] = useState<"2d" | "3d">("2d");
   const [active3dScenarioId, setActive3dScenarioId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [avoidSuspectedBlockages, setAvoidSuspectedBlockages] = useState(false);
+  const [showRiskHalos, setShowRiskHalos] = useState(true);
+  const [intelligence, setIntelligence] = useState<DistrictGeospatialIntelligence | null>(null);
+  const [evacuationPlan, setEvacuationPlan] = useState<SettlementEvacuationPlan | null>(null);
+  const [intelLoading, setIntelLoading] = useState(false);
+  const [intelError, setIntelError] = useState<string | null>(null);
 
   const selectedIso =
     isolation.find((i) => i.settlement_code === selectedCode) ?? isolation[0] ?? null;
@@ -69,6 +80,56 @@ export function CommanderOverview({
     shortages.find((s) => s.settlement_code === selectedIso?.settlement_code) ?? null;
   const selectedWeather =
     weather.find((w) => w.settlement_code === selectedIso?.settlement_code) ?? null;
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadIntel() {
+      if (!accessToken || !districtCode) return;
+      setIntelLoading(true);
+      setIntelError(null);
+      try {
+        const summary = await fetchDistrictGeospatialIntelligence(accessToken, districtCode, {
+          avoidSuspectedBlockages,
+        });
+        if (!cancelled) setIntelligence(summary);
+      } catch (err) {
+        if (!cancelled) {
+          setIntelError(
+            err instanceof Error ? err.message : "Geospatial intelligence temporarily unavailable."
+          );
+        }
+      } finally {
+        if (!cancelled) setIntelLoading(false);
+      }
+    }
+    void loadIntel();
+    return () => {
+      cancelled = true;
+    };
+  }, [accessToken, districtCode, avoidSuspectedBlockages, passes.length, reports.length]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const originCode = selectedIso?.settlement_code;
+    if (!accessToken || !districtCode || !originCode) return;
+    fetchSettlementEvacuationRoutes(accessToken, districtCode, originCode, avoidSuspectedBlockages)
+      .then((plan) => {
+        if (!cancelled) setEvacuationPlan(plan);
+      })
+      .catch(() => {
+        if (!cancelled) setEvacuationPlan(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accessToken, districtCode, selectedIso?.settlement_code, avoidSuspectedBlockages, passes.length]);
+
+  const highlightedRouteSegments = evacuationPlan
+    ? {
+        primary: evacuationPlan.primary_route?.segment_codes ?? [],
+        alternative: evacuationPlan.alternative_routes.flatMap((r) => r.segment_codes),
+      }
+    : null;
 
   const closedPassCount = passes.filter((p) => p.operational_status === "closed").length;
   const freshWeatherCount = weather.filter((w) => w.freshness_status === "fresh").length;
@@ -214,6 +275,10 @@ export function CommanderOverview({
               geojson={geojson}
               isolation={isolation}
               reports={reports}
+              riskZones={intelligence?.settlement_risk_zones ?? []}
+              blockedRoads={intelligence?.blocked_roads ?? []}
+              highlightedRouteSegments={highlightedRouteSegments}
+              showRiskHalos={showRiskHalos}
               selectedSettlementCode={selectedIso?.settlement_code}
               onSelectSettlement={setSelectedCode}
             />
@@ -300,6 +365,22 @@ export function CommanderOverview({
               )}
             </section>
           )}
+
+          {/* Stage 7: Actionable Geospatial Intelligence, Evacuation Routes & Prioritised Triage */}
+          <GeospatialIntelligencePanel
+            accessToken={accessToken}
+            districtCode={districtCode}
+            intelligence={intelligence}
+            evacuationPlan={evacuationPlan}
+            loading={intelLoading}
+            error={intelError}
+            avoidSuspectedBlockages={avoidSuspectedBlockages}
+            onToggleAvoidSuspected={setAvoidSuspectedBlockages}
+            showRiskHalos={showRiskHalos}
+            onToggleRiskHalos={setShowRiskHalos}
+            onSelectSettlement={setSelectedCode}
+            onDraftCreated={onRefreshAll}
+          />
         </div>
 
         {/* Right Operational Intelligence Rail (Warm Stone Neutral Surface) */}

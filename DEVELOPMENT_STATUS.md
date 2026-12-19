@@ -2,7 +2,7 @@
 
 **Product:** FROSTLINE — Predict. Prepare. Protect.  
 **Initial Operational Region:** Lahaul-Spiti, Himachal Pradesh (`IN-HP-LS`)  
-**Last Updated:** 2026-12-17
+**Last Updated:** 2026-12-19
 
 ---
 
@@ -107,18 +107,71 @@
 
 ---
 
-## Final Verification Evidence Snapshot
-- **Alembic Head:** `20261217_0007 (head)` (PostgreSQL 16 + PostGIS `3.4`).
+## Production Engineering Master Directive (Stages 1–6)
+
+### Stage 1 — Transactional Outbox, Concurrent Idempotency & Operational SSE (`VERIFIED`)
+- Alembic migration `20261219_0008`: `domain_outbox_events` (`FOR UPDATE SKIP LOCKED`, retry backoff, DLQ) and `processed_events` idempotent consumer ledger.
+- Atomic event emission wired across community, visual, geospatial, operations, weather, and resources services; concurrent `IntegrityError` idempotency race and post-rollback `MissingGreenlet` resolved; RBAC district-scoped Operational SSE stream (`/api/v1/events/stream`) with `Last-Event-ID` replay wired into `FrostlineApp.tsx`.
+
+### Stage 2 — Private S3 SSE-KMS Evidence Storage & Distributed Scheduler Safety (`VERIFIED`)
+- Alembic migration `20261219_0009`: `image_storage_backend`, `image_storage_bucket`, `image_kms_key_id` on `visual_reports`.
+- Private S3 `SSE-KMS` storage (`vision/storage.py`) preserving Pillow sanitization, EXIF stripping, traversal checks, authorized downloads, `?mode=presigned`, and `migrate_local_media_to_s3`, while keeping local disk storage for dev/test.
+- Transaction-scoped PostgreSQL advisory locks (`pg_try_advisory_xact_lock`) for multi-district weather sync, `weather.stale_detected` outbox events, `POST /api/v1/weather/scheduled-sync`, and production fail-fast guards rejecting duplicate in-process cron.
+
+### Stage 3 — Hardened Offline-First PWA & Downloadable District Offline Packs (`VERIFIED`)
+- Checksummed `GET /api/v1/geo/districts/{district_code}/offline-pack` bundle (settlements, passes, roads, depots, verified India/HP emergency contacts `112/1077/1070/108/101`, hospital/EOC hubs, last-known weather with freshness/timestamps, Esri Topo tile manifest).
+- IndexedDB `DB_VERSION = 3` (`offlineOutbox.ts`): strict `LOCAL ONLY → QUEUED → SYNCHRONISING → SERVER RECEIVED → ACKNOWLEDGED` delivery stages, Web Locks + TTL multi-tab lock, `BroadcastChannel`, exponential backoff with jitter, HTTP permanent vs. retryable failure classification, quota exhaustion guard, and `OfflinePackPanel.tsx`.
+
+### Stage 4 — Security Hardening & Centralised Observability (`VERIFIED`)
+- Catch-all safe 500 JSON error handler + validation input redaction (`core/errors.py`), `FROSTLINE_TRUSTED_PROXY_HOPS` anti-spoof rate limiting (`core/rate_limit.py`), `ContextVar` JSON logging with recursive `[REDACTED]` scrubbing (`core/logging.py`), OpenTelemetry `1.46.1` W3C `traceparent` + SQLAlchemy spans + CloudWatch EMF (`core/telemetry.py`, `apps/web/src/lib/telemetry.ts`), deep `/ready` & `/metrics`, and `docs/OBSERVABILITY.md`.
+
+### Stage 5 — AWS CDK Infrastructure as Code & Cloud Workers (`VERIFIED LOCALLY`)
+- Modular TypeScript AWS CDK stacks (`infra/aws-cdk/`) targeting `ap-south-1` (`staging` and `production`), plus Python worker handlers (`weather/worker.py`, `workers/outbox_relay.py`, `workers/event_processor.py` with SQS `ReportBatchItemFailures`).
+
+### Stage 6 — Production Readiness, Packaged Lambda Workers, ECS Fargate & CI/CD Hardening (`VERIFIED LOCALLY`)
+- **Deployable Lambda Container Packaging:** Replaced all 3 Stage 5 inline Lambda stubs with `lambda.DockerImageFunction` backed by `apps/api/Dockerfile.lambda` (`public.ecr.aws/lambda/python:3.12`, frozen `uv.lock`, dedicated immutable `frostline-workers-<env>` ECR repo) and added `FROSTLINE_DB_SECRET_ARN` runtime RDS Secrets Manager resolution + least-privilege `FROSTLINE_RUNTIME_ROLE=worker`.
+- **Compute Architecture Review (`docs/ADR_COMPUTE_APPRUNNER_VS_FARGATE.md`):** Replaced maintenance-mode AWS App Runner (`W3697`) with **ECS Fargate + ALB** (deployment circuit breaker + automatic rollback, Container Insights v2, private tasks, and direct `AWS::WAFv2::WebACLAssociation` on the ALB).
+- **CI/CD & Security Hardening:** Hardened `.github/workflows/ci.yml` (Alembic reversibility check, CDK assertions/synth, `pip-audit`, `npm audit`, Trivy secret/misconfig/container scans) and `.github/workflows/deploy-aws.yml` (deny-by-default permissions, GitHub Environment OIDC approval gate, pre-deploy Trivy scan, coordinated ECS + 3-Lambda immutable SHA deploy & rollback); aligned `docker/Dockerfile.api` to non-root frozen build; upgraded `pillow 12.3.0 → 13.0.0` remediating **42 CVEs** (`pip-audit`: 0 vulnerabilities).
+- **Verified DR & Migration Drills:** Verified Alembic downgrade `0009 → 0007` + re-upgrade `0007 → 0009` on `frostline_test`, and verified end-to-end `pg_dump -Fc` + `pg_restore` onto temporary `frostline_dr_verify` DB (`PostGIS 3.4`, full table & audit ledger parity).
+
+### Stage 7 — Emergency Intelligence & Geospatial Improvements (`VERIFIED`)
+- **PostGIS Geospatial Risk & Blocked-Road Detection (`apps/api/src/frostline/intelligence/geospatial_risk.py`):** 3 km PostGIS `ST_DWithin` road-corridor scan separating `confirmed_blocked`, `confirmed_restricted`, and `suspected_blocked_unverified` (never auto-mutates official road status), plus 10 km incident-density composite risk zones and explicit verified vs. Census 2011 fallback vs. unrecorded population exposure.
+- **Evacuation Route Planning & Detours (`apps/api/src/frostline/geospatial/graph.py`, `intelligence/routing.py`):** `nx.shortest_simple_paths` primary + up to 3 alternative evacuation corridors to supply depot hubs & `PASS-ATAL` tunnel exit with `avoid_suspected_blockages` toggle, mountain speed/elevation/snowfall ETA heuristics, and feasibility classification (`direct_passable`, `detour_only`, `restricted_caution`, `airlift_or_clearance_required`).
+- **Unified Incident Prioritisation & Multi-Depot Allocation (`intelligence/prioritisation.py`, `intelligence/allocation.py`, `intelligence/router.py`):** Deterministic 5-factor P0–P3 triage across Community Reports & Visual Clusters, severity/distance/availability-weighted multi-depot allocation with secondary depot fallback, and Commander/Admin `POST /api/v1/intelligence/districts/{code}/recommendations/approve-draft` creating audited `OPEN` operational action drafts (never auto-dispatches).
+- **Command Dashboard Visualisation (`HimalayanMap.tsx`, `GeospatialIntelligencePanel.tsx`, `CommanderOverview.tsx`, `docs/GEOSPATIAL_INTELLIGENCE.md`):** Risk-zone halos, suspected blockage warning polylines, highlighted primary & alternative evacuation corridors on Leaflet, and a 3-tab operational intelligence panel with human-approval draft actions.
+
+### Stage 8 — AI Agent & Amazon Bedrock Integration Hardening (`VERIFIED LOCALLY`)
+- **Prompt-Injection Defence, Token Budgets & Output Validation (`apps/api/src/frostline/agent/guardrails.py`):** Blocks prompt-injection/jailbreak/RBAC-bypass/autonomous-dispatch coercion (`400 prompt_injection_detected` + audited SHA-256 prompt hash), enforces `FROSTLINE_AGENT_MAX_INPUT_TOKENS=1200` and `FROSTLINE_AGENT_MAX_OUTPUT_TOKENS=1024`, scrubs accidental AWS/JWT/DB secret leaks, corrects hallucinated autonomous-execution claims, and appends an Evidence Notice if zero tools ran.
+- **Role-Based Read-Only Tool RBAC (`agent/tools.py`):** Added Stage 7 read-only tools (`get_evacuation_routes`, `get_prioritised_incidents`, `get_situation_brief`), regex identifier validation (`^[A-Z0-9-]{2,40}$`), per-turn call budget (`FROSTLINE_AGENT_MAX_TOOL_CALLS_PER_TURN=8`), and strict role filtering (`ROLE_ALLOWED_TOOLS`) so Strands Agents only exposes tools authorized for the caller's role.
+- **Retries, Timeouts & Honest Deterministic Fallback (`agent/provider.py`, `agent/fallback.py`, `agent/router.py`):** Bounded exponential backoff + jitter on transient Bedrock errors (`ThrottlingException`, `ServiceUnavailableException`, `BotoCoreError`) with immediate failure on `AccessDeniedException`; added `POST /api/v1/agent/districts/{code}/situation-brief` separating verified facts, live forecasts, deterministic estimates, missing data, and human-approval recommendations (automatically degrading to `generation_mode="deterministic_fallback"` when Bedrock is unconfigured/throttled/unreachable), plus optional `allow_deterministic_fallback` on chat turns while preserving strict `503 agent_unconfigured` by default.
+- **Telemetry, Audit & Frontend UX (`core/metrics.py`, `AgentAssistantPanel.tsx`, `docs/AI_AGENT_SECURITY.md`):** Added `agent` metrics block in `/api/v1/metrics`, OpenTelemetry `agent.turn` spans, CloudWatch EMF emissions, and a **Situation Brief** action in the Command Assistant UI that works offline/without Bedrock. *Live AWS Bedrock invocation in `ap-south-1` remains unverified locally due to absent AWS credentials.*
+
+### Stage 9 — Production Deployment & Live AWS Integration (`PREFLIGHT VERIFIED; BLOCKED ON AWS CREDENTIALS`)
+- **Local Preflight Verified:** Verified production API container (`docker/Dockerfile.api` → non-root `frostline`, `pillow 13.0.0`, prod fail-fast secret guard, disabled `/docs`/`/redoc`), Lambda worker container (`apps/api/Dockerfile.lambda` → all 3 Python handlers import cleanly), and exact **118-resource** synthesized AWS CDK manifest (`56` NetworkData + `45` ComputeEvents + `17` ObservabilityCicd).
+- **Stopped Honestly at Credential Boundary:** Host lacks `aws` CLI v2, `gh` CLI, and live AWS `ap-south-1` account credentials (`has_aws_credentials('ap-south-1') = False`); no live AWS resources were provisioned or claimed deployed.
+
+### Stage 10 — Final Production Validation & Competition Readiness (`VERIFIED LOCALLY`)
+- **Full-Chain Emergency Simulation (`apps/api/tests/test_stage10_production_validation.py`):** Verified end-to-end citizen offline SOS with idempotent duplicate replay → responder verification + `PASS-KUNZUM` closure → PostGIS blocked-road detection + evacuation route calculation (`LS-LOSAR`) → deterministic Situation Brief fallback (without Bedrock) → Commander human-approved draft action (`OPEN → ACKNOWLEDGED → DISPATCHED → VERIFIED → CLOSED`) → transactional outbox relay + SQS partial batch failure (`ReportBatchItemFailures`) & duplicate redelivery protection → SHA-256 Offline Pack integrity (`pack_sha256`) → SHA-256 tamper-evident audit ledger verification (`valid: true`).
+- **Failure Injection, Security Abuse & Concurrent Load Benchmark:** Verified sanitized `503` on simulated DB failure (no leaked DB URLs/secrets), strict cross-district RBAC/IDOR (`403`), prompt-injection rejection (`400`), and `36` concurrent multi-endpoint requests achieving **100% HTTP 200**, **`38.4 req/s`**, **`p50 = 560.6 ms`**, **`p95 = 857.9 ms`**, **`max = 877.3 ms`**.
+- **WCAG 2.2 AA Accessibility & Offline UX Polish (`GeospatialIntelligencePanel.tsx`, `stage10AccessibilityAndOffline.test.tsx`):** Added `role="tablist"` / `role="tab"` / `aria-selected`, `aria-live="polite"`, `focus-visible` outlines, and `44px` touch targets; verified real browser `online`/`offline` banner transitions and mobile/desktop command workspace flows.
+- **Competition Demo & Final Audit Deliverables:** Published [`docs/COMPETITION_DEMO.md`](docs/COMPETITION_DEMO.md), [`docs/FINAL_PRODUCTION_AUDIT.md`](docs/FINAL_PRODUCTION_AUDIT.md), and updated [`README.md`](README.md) with accurate Stages 1–10 architecture and verified counts.
+
+---
+
+## Final Verification Evidence Snapshot (2026-12-19)
+- **Alembic Head:** `20261219_0009 (head)` (PostgreSQL 16 + PostGIS `3.4`); downgrade `0009 → 0007` and re-upgrade `0007 → 0009` verified cleanly.
 - **API Lint (`uv run ruff check src tests`):** **0 errors**.
-- **API Automated Tests:** **50/50 integration tests** verified on PostGIS + **2/2 AWS DEM unit tests** (`test_dem_unit.py`) verified cleanly (note: Docker Desktop was stopped after system restart, so DB-backed `test_geospatial_catalog.py` awaits Docker Desktop start).
-- **Web Typecheck (`tsc -p tsconfig.app.json --noEmit`) & Lint (`eslint .`):** **0 errors, 0 warnings**.
-- **Web Automated Tests (`vitest run`):** **9 files, 23/23 passed** (includes `terrain3d.test.ts`).
-- **Web Production PWA Build (`tsc -b && vite build`):** Succeeded with lazy-loaded `HimalayanTerrain3D` + `vendor-three` chunk splitting.
-- **Visual & Multilingual Screenshot Audit (Chrome CDP against live FastAPI + PostGIS):**
-  - Inspected 13 live renders across Desktop (`1440×900`), Tablet (`768×1024`), and Mobile (`390×844`) covering Landing, Citizen (`en`, `hi`, `bn`), Field Responder, Commander Live Map, and Digital Twin — **`overflowPx: 0`** on every screen, zero fabricated data.
-  - Verified `THIRD_PARTY_NOTICES.md` MIT attributions (`ResQ AI`, `Disaster Intelligence`) and clean-room separation from proprietary `SIH-2026`.
+- **API Automated Tests (`uv run pytest -q` on `frostline_test`):** **79/79 passed** (`95.11s`).
+- **Concurrent Load Benchmark (36 concurrent ASGI + PostGIS requests):** **100% HTTP 200**, `38.4 req/s`, `p50 = 560.6 ms`, `p95 = 857.9 ms`, `max = 877.3 ms`.
+- **Python Production Dependency Audit (`uvx pip-audit`):** **0 known vulnerabilities** (after `pillow 13.0.0` upgrade).
+- **Container Images (`docker/Dockerfile.api` & `apps/api/Dockerfile.lambda`):** Built cleanly via Docker; API runs non-root `frostline` with prod fail-fast guards; Lambda container imports all 3 real Python handlers with `pillow 13.0.0`.
+- **Web Typecheck (`tsc`), Lint (`eslint`), Tests (`vitest`), PWA Build (`vite build`):** **0 errors / 0 warnings**, **14 files / 36/36 passed**, PWA build succeeded (`13` precache entries, `1249.17 KiB`).
+- **AWS CDK (`infra/aws-cdk`):** `tsc --noEmit` (**0 errors**), `vitest run` (**4/4 passed**), `cdk synth --context environment=production --quiet` (**118 resources, 0 errors, 0 `W3697` warnings**), static IaC & secret scan (**0 findings**), `npm audit --omit=dev` (**0 vulnerabilities**).
+- **Web Runtime Dependency Audit (`npm audit --omit=dev`):** **0 high/critical**, **1 moderate** (`i18next <26.3.4`, `GHSA-6jcc-5g8w-32mx` — breaking major upgrade to v27 documented in `docs/SECURITY_ASSESSMENT.md`).
+- **Backup & Restore DR Drill:** `pg_dump -Fc` → `pg_restore` into `frostline_dr_verify` verified `PostGIS 3.4` and exact row counts (`2` districts, `9` settlements, `13` roads, `5` passes, `3` depots, `3` users, `31` audit rows).
+- **Live AWS Deployment Status:** **Not yet deployed** — blocked on live AWS `ap-south-1` account credentials, AWS CLI v2 / GitHub CLI setup, CDK bootstrap, ACM certificate (for custom HTTPS domain), Amazon Bedrock model access, and GitHub Environment reviewers.
 
 ---
 
 ## Status
-**Phases 1–7 Complete & Verified Locally.** Ready for AWS Mumbai (`ap-south-1`) infrastructure provisioning and live production cutover.
+**Phases 1–7 and Production Engineering Stages 1–10 Complete & Verified Locally (119/119 automated tests passing across Backend, Frontend, and AWS CDK).** Ready for AWS Mumbai (`ap-south-1`) account provisioning, live cutover, and competition demonstration.

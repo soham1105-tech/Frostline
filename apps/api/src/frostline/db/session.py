@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from frostline.core.config import get_settings
+from frostline.core.telemetry import instrument_sqlalchemy_engine
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +23,7 @@ logger = logging.getLogger(__name__)
 @lru_cache(maxsize=1)
 def get_engine() -> AsyncEngine:
     settings = get_settings()
-    return create_async_engine(
+    engine = create_async_engine(
         settings.database_url,
         pool_pre_ping=True,
         pool_size=settings.db_pool_size,
@@ -30,6 +31,8 @@ def get_engine() -> AsyncEngine:
         pool_recycle=settings.db_pool_recycle_seconds,
         pool_timeout=30,
     )
+    instrument_sqlalchemy_engine(engine)
+    return engine
 
 
 def get_pool_stats() -> dict[str, Any]:

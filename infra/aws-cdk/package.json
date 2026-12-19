@@ -1,0 +1,23 @@
+{
+  "name": "frostline-aws-cdk",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reproducible AWS CDK (TypeScript) infrastructure for FROSTLINE in ap-south-1 (Mumbai)",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "synth": "cdk synth --context environment=production",
+    "synth:staging": "cdk synth --context environment=staging"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.185.0",
+    "constructs": "^10.4.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "aws-cdk": "^2.1005.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.6"
+  }
+}

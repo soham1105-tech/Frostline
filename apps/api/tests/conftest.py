@@ -47,7 +47,8 @@ async def db_session(test_engine) -> AsyncGenerator[AsyncSession, None]:
         # Clean mutable test tables while keeping seeded reference geography intact.
         await session.execute(
             text(
-                "TRUNCATE TABLE visual_reports, visual_incident_clusters, "
+                "TRUNCATE TABLE processed_events, domain_outbox_events, "
+                "visual_reports, visual_incident_clusters, "
                 "report_validations, community_reports, agent_messages, "
                 "agent_conversations, action_status_history, operational_actions, "
                 "operational_alerts, simulation_runs, isolation_assessments, "

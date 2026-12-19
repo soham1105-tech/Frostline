@@ -1,0 +1,108 @@
+{
+  "dashboardName": "FROSTLINE-Operations-ap-south-1",
+  "region": "ap-south-1",
+  "widgets": [
+    {
+      "type": "metric",
+      "x": 0,
+      "y": 0,
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "title": "API Request Volume & Error Counts (5xx / 4xx)",
+        "region": "ap-south-1",
+        "stat": "Sum",
+        "period": 60,
+        "metrics": [
+          ["FROSTLINE/API", "RequestCount", "Environment", "production"],
+          [".", "ServerErrors", ".", "."],
+          [".", "ClientErrors", ".", "."]
+        ]
+      }
+    },
+    {
+      "type": "metric",
+      "x": 12,
+      "y": 0,
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "title": "API Latency Percentiles (p50 / p95 / p99 ms)",
+        "region": "ap-south-1",
+        "period": 60,
+        "metrics": [
+          ["FROSTLINE/API", "LatencyMs", "Environment", "production", { "stat": "p50" }],
+          ["...", { "stat": "p95" }],
+          ["...", { "stat": "p99" }]
+        ]
+      }
+    },
+    {
+      "type": "metric",
+      "x": 0,
+      "y": 6,
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "title": "Event System: Outbox Backlog, SQS Depth & DLQ Messages",
+        "region": "ap-south-1",
+        "period": 60,
+        "stat": "Maximum",
+        "metrics": [
+          ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "frostline-events-dlq"],
+          ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "frostline-risk-reassessment-q"],
+          ["FROSTLINE/Events", "OutboxDeadLetterCount", "Environment", "production"]
+        ]
+      }
+    },
+    {
+      "type": "metric",
+      "x": 12,
+      "y": 6,
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "title": "RDS PostgreSQL 16 + PostGIS Health (CPU, Connections, Free Storage)",
+        "region": "ap-south-1",
+        "period": 60,
+        "metrics": [
+          ["AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", "frostline-prod-pg", { "stat": "Average" }],
+          ["AWS/RDS", "DatabaseConnections", "DBInstanceIdentifier", "frostline-prod-pg", { "stat": "Maximum" }],
+          ["AWS/RDS", "FreeStorageSpace", "DBInstanceIdentifier", "frostline-prod-pg", { "stat": "Minimum" }]
+        ]
+      }
+    },
+    {
+      "type": "metric",
+      "x": 0,
+      "y": 12,
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "title": "Weather Ingestion Freshness & Scheduler Failures",
+        "region": "ap-south-1",
+        "period": 300,
+        "metrics": [
+          ["FROSTLINE/Weather", "StaleSettlementCount", "Environment", "production", { "stat": "Maximum" }],
+          ["FROSTLINE/Weather", "SchedulerFailures", "Environment", "production", { "stat": "Sum" }]
+        ]
+      }
+    },
+    {
+      "type": "metric",
+      "x": 12,
+      "y": 12,
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "title": "Security & Resilience: WAF Blocked Requests & Emergency Ack SLA",
+        "region": "ap-south-1",
+        "period": 300,
+        "metrics": [
+          ["AWS/WAFV2", "BlockedRequests", "WebACL", "frostline-prod-acl", "Region", "ap-south-1", "Rule", "ALL", { "stat": "Sum" }],
+          ["FROSTLINE/Operations", "IncidentAckLatencySeconds", "Environment", "production", { "stat": "p95" }]
+        ]
+      }
+    }
+  ]
+}

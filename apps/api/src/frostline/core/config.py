@@ -2,13 +2,35 @@
 
 from __future__ import annotations
 
+import json
 from functools import lru_cache
+from urllib.parse import quote_plus
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _DEV_JWT_PLACEHOLDER = "replace-with-at-least-32-chars-random-secret-key-for-dev"
 _DEV_DB_PLACEHOLDER = "frostline_dev_change_me"
+
+
+def _resolve_db_urls_from_secrets_manager(secret_arn: str, region: str) -> tuple[str, str]:
+    """Resolve RDS JSON secret from AWS Secrets Manager into asyncpg & psycopg URLs."""
+    import boto3
+
+    client = boto3.client("secretsmanager", region_name=region)
+    resp = client.get_secret_value(SecretId=secret_arn)
+    raw = resp.get("SecretString")
+    if not raw:
+        raise ValueError(f"Secrets Manager secret '{secret_arn}' did not contain SecretString.")
+    data = json.loads(raw)
+    username = quote_plus(str(data["username"]))
+    password = quote_plus(str(data["password"]))
+    host = str(data["host"])
+    port = int(data.get("port", 5432))
+    dbname = str(data.get("dbname", "frostline"))
+    async_url = f"postgresql+asyncpg://{username}:{password}@{host}:{port}/{dbname}?ssl=require"
+    sync_url = f"postgresql+psycopg://{username}:{password}@{host}:{port}/{dbname}?sslmode=require"
+    return async_url, sync_url
 
 
 class Settings(BaseSettings):
@@ -19,11 +41,13 @@ class Settings(BaseSettings):
     )
 
     frostline_env: str = Field(default="development", alias="FROSTLINE_ENV")
+    runtime_role: str = Field(default="api", alias="FROSTLINE_RUNTIME_ROLE")
     log_level: str = Field(default="INFO", alias="FROSTLINE_LOG_LEVEL")
 
     default_region_code: str = Field(default="IN-HP", alias="FROSTLINE_DEFAULT_REGION_CODE")
     default_district_code: str = Field(default="IN-HP-LS", alias="FROSTLINE_DEFAULT_DISTRICT_CODE")
 
+    db_secret_arn: str | None = Field(default=None, alias="FROSTLINE_DB_SECRET_ARN")
     database_url: str = Field(
         default="postgresql+asyncpg://frostline:frostline_dev_change_me@localhost:5439/frostline",
         alias="DATABASE_URL",
@@ -62,6 +86,10 @@ class Settings(BaseSettings):
     weather_scheduler_enabled: bool = Field(
         default=False, alias="FROSTLINE_WEATHER_SCHEDULER_ENABLED"
     )
+    scheduler_mode: str = Field(default="external", alias="FROSTLINE_SCHEDULER_MODE")
+    scheduler_shared_token: str | None = Field(
+        default=None, alias="FROSTLINE_SCHEDULER_SHARED_TOKEN"
+    )
     weather_sync_interval_minutes: int = Field(
         default=30, alias="FROSTLINE_WEATHER_SYNC_INTERVAL_MINUTES"
     )
@@ -77,6 +105,15 @@ class Settings(BaseSettings):
     agent_rate_limit_per_minute: int = Field(
         default=12, alias="FROSTLINE_AGENT_RATE_LIMIT_PER_MINUTE"
     )
+    agent_max_input_tokens: int = Field(default=1200, alias="FROSTLINE_AGENT_MAX_INPUT_TOKENS")
+    agent_max_output_tokens: int = Field(default=1024, alias="FROSTLINE_AGENT_MAX_OUTPUT_TOKENS")
+    agent_max_retries: int = Field(default=2, alias="FROSTLINE_AGENT_MAX_RETRIES")
+    agent_retry_base_delay_seconds: float = Field(
+        default=0.5, alias="FROSTLINE_AGENT_RETRY_BASE_DELAY_SECONDS"
+    )
+    agent_max_tool_calls_per_turn: int = Field(
+        default=8, alias="FROSTLINE_AGENT_MAX_TOOL_CALLS_PER_TURN"
+    )
 
     # Visual Emergency Intelligence (replaceable CV provider + sanitized private media storage)
     vision_provider: str = Field(default="auto", alias="FROSTLINE_VISION_PROVIDER")
@@ -89,8 +126,23 @@ class Settings(BaseSettings):
         default=0.55, alias="FROSTLINE_VISION_ABSTENTION_THRESHOLD"
     )
     vision_timeout_seconds: float = Field(default=25.0, alias="FROSTLINE_VISION_TIMEOUT_SECONDS")
+    media_storage_backend: str = Field(
+        default="local", alias="FROSTLINE_MEDIA_STORAGE_BACKEND"
+    )
     media_storage_dir: str = Field(
         default="./.frostline_media", alias="FROSTLINE_MEDIA_STORAGE_DIR"
+    )
+    media_s3_bucket: str | None = Field(
+        default=None, alias="FROSTLINE_MEDIA_S3_BUCKET"
+    )
+    media_s3_prefix: str = Field(
+        default="evidence", alias="FROSTLINE_MEDIA_S3_PREFIX"
+    )
+    media_s3_kms_key_id: str | None = Field(
+        default=None, alias="FROSTLINE_MEDIA_S3_KMS_KEY_ID"
+    )
+    media_presigned_url_ttl_seconds: int = Field(
+        default=300, alias="FROSTLINE_MEDIA_PRESIGNED_TTL_SECONDS"
     )
     media_max_upload_bytes: int = Field(
         default=5 * 1024 * 1024, alias="FROSTLINE_MEDIA_MAX_UPLOAD_BYTES"
@@ -98,6 +150,27 @@ class Settings(BaseSettings):
     media_retention_days: int = Field(default=90, alias="FROSTLINE_MEDIA_RETENTION_DAYS")
     visual_rate_limit_per_minute: int = Field(
         default=15, alias="FROSTLINE_VISUAL_RATE_LIMIT_PER_MIN"
+    )
+
+    # Transactional Outbox, EventBridge & Operational SSE
+    eventbridge_bus_name: str | None = Field(
+        default=None, alias="FROSTLINE_EVENTBRIDGE_BUS_NAME"
+    )
+    outbox_batch_size: int = Field(default=50, alias="FROSTLINE_OUTBOX_BATCH_SIZE")
+    outbox_max_attempts: int = Field(default=5, alias="FROSTLINE_OUTBOX_MAX_ATTEMPTS")
+    sse_heartbeat_seconds: float = Field(default=15.0, alias="FROSTLINE_SSE_HEARTBEAT_SECONDS")
+
+    # Security & Observability (Stage 4: Proxy Trust, OpenTelemetry, CloudWatch EMF)
+    trusted_proxy_hops: int = Field(default=0, alias="FROSTLINE_TRUSTED_PROXY_HOPS")
+    otel_service_name: str = Field(default="frostline-api", alias="OTEL_SERVICE_NAME")
+    otel_exporter_otlp_endpoint: str | None = Field(
+        default=None, alias="OTEL_EXPORTER_OTLP_ENDPOINT"
+    )
+    cloudwatch_emf_enabled: bool = Field(
+        default=False, alias="FROSTLINE_CLOUDWATCH_EMF_ENABLED"
+    )
+    cloudwatch_namespace: str = Field(
+        default="FROSTLINE/API", alias="FROSTLINE_CLOUDWATCH_NAMESPACE"
     )
 
     @field_validator("jwt_secret_key")
@@ -109,13 +182,43 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_guards(self) -> Settings:
+        if self.runtime_role not in {"api", "worker"}:
+            raise ValueError("FROSTLINE_RUNTIME_ROLE must be 'api' or 'worker'.")
+        if self.db_secret_arn and _DEV_DB_PLACEHOLDER in self.database_url:
+            async_url, sync_url = _resolve_db_urls_from_secrets_manager(
+                self.db_secret_arn, self.aws_region
+            )
+            self.database_url = async_url
+            self.database_url_sync = sync_url
+        if self.media_storage_backend not in {"local", "s3"}:
+            raise ValueError("FROSTLINE_MEDIA_STORAGE_BACKEND must be 'local' or 's3'.")
+        if self.scheduler_mode not in {"disabled", "inprocess", "external"}:
+            raise ValueError(
+                "FROSTLINE_SCHEDULER_MODE must be 'disabled', 'inprocess', or 'external'."
+            )
         if self.frostline_env == "production":
-            if self.jwt_secret_key == _DEV_JWT_PLACEHOLDER:
-                raise ValueError("Production deployment requires a unique JWT_SECRET_KEY.")
             if _DEV_DB_PLACEHOLDER in self.database_url:
                 raise ValueError("Production deployment cannot use the default dev DB password.")
-            if any(origin == "*" for origin in self.cors_origin_list):
-                raise ValueError("Wildcard CORS origin '*' is forbidden in production.")
+            if self.weather_scheduler_enabled and self.scheduler_mode == "inprocess":
+                raise ValueError(
+                    "Duplicate in-process weather scheduler is forbidden in production; "
+                    "use EventBridge Scheduler (FROSTLINE_SCHEDULER_MODE=external)."
+                )
+            if self.runtime_role == "api":
+                if self.jwt_secret_key == _DEV_JWT_PLACEHOLDER:
+                    raise ValueError("Production deployment requires a unique JWT_SECRET_KEY.")
+                if any(origin == "*" for origin in self.cors_origin_list):
+                    raise ValueError("Wildcard CORS origin '*' is forbidden in production.")
+                if self.media_storage_backend != "s3" or not self.media_s3_bucket:
+                    raise ValueError(
+                        "Production deployment requires private S3 evidence storage "
+                        "(FROSTLINE_MEDIA_STORAGE_BACKEND=s3 and FROSTLINE_MEDIA_S3_BUCKET)."
+                    )
+                if not self.media_s3_kms_key_id:
+                    raise ValueError(
+                        "Production S3 evidence storage requires FROSTLINE_MEDIA_S3_KMS_KEY_ID "
+                        "for SSE-KMS encryption."
+                    )
         return self
 
     @property

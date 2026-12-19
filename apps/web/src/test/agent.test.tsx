@@ -1,9 +1,9 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AgentAssistantPanel } from "@/components/AgentAssistantPanel";
 
 describe("FROSTLINE AI Assistant UI", () => {
-  it("shows explicit unconfigured state without faking AI responses", async () => {
+  it("shows explicit unconfigured state without faking AI responses and supports deterministic Situation Brief fallback", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -34,6 +34,44 @@ describe("FROSTLINE AI Assistant UI", () => {
             headers: { "Content-Type": "application/json" },
           });
         }
+        if (url.endsWith("/agent/districts/IN-HP-LS/situation-brief")) {
+          return new Response(
+            JSON.stringify({
+              district_code: "IN-HP-LS",
+              generated_at: "2026-12-19T12:00:00Z",
+              generation_mode: "deterministic_fallback",
+              model_id: null,
+              fallback_reason: "agent_unconfigured",
+              executive_summary:
+                "Deterministic Situation Brief (IN-HP-LS): Highest-risk settlement is Losar (72/100).",
+              facts_and_forecasts: [
+                {
+                  category: "verified_fact",
+                  provenance: "verified",
+                  source_ref: "geo:passes:IN-HP-LS",
+                  statement: "1/5 mountain passes officially closed (PASS-KUNZUM).",
+                },
+              ],
+              deterministic_estimates: [
+                {
+                  category: "deterministic_estimate",
+                  provenance: "estimated",
+                  source_ref: "geospatial_risk:LS-LOSAR",
+                  statement: "Losar composite risk 72/100.",
+                },
+              ],
+              missing_or_stale_data: ["Open-Meteo forecast not yet synced for 9/9 settlements."],
+              commander_recommendations: [
+                "Verify suspected road blockages via Field Responders (human approval required).",
+              ],
+              evidence: [],
+              guardrails_triggered: [],
+              requires_human_approval: true,
+              advisory_notice: "Human approval mandatory.",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
         return new Response("{}", { status: 404 });
       })
     );
@@ -45,6 +83,12 @@ describe("FROSTLINE AI Assistant UI", () => {
       screen.getByText(/AWS credentials not found in standard boto3 credential chain/i)
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /send/i })).toBeDisabled();
+
+    // Even when Bedrock is unconfigured, deterministic Situation Brief fallback works honestly
+    fireEvent.click(screen.getByRole("button", { name: /Situation Brief/i }));
+    expect(await screen.findByText(/Deterministic Fallback \(agent_unconfigured\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/1\/5 mountain passes officially closed/i)).toBeInTheDocument();
+    expect(screen.getByText(/Commander Recommendations \(Human Approval Mandatory\)/i)).toBeInTheDocument();
 
     vi.unstubAllGlobals();
   });

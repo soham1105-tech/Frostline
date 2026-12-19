@@ -17,8 +17,10 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.responses import JSONResponse
 from geoalchemy2.elements import WKTElement
 from sqlalchemy import case, desc, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from frostline.audit.service import append_audit_record
@@ -30,6 +32,9 @@ from frostline.core.provenance import DataProvenance
 from frostline.core.rate_limit import enforce_rate_limit
 from frostline.db.models import District, User, UserRole
 from frostline.db.session import get_db_session
+from frostline.events.broker import operational_broker
+from frostline.events.models import EventSeverity
+from frostline.events.publisher import enqueue_domain_event
 from frostline.geospatial.models import Settlement
 from frostline.operations.models import ActionStatus, ActionStatusHistory, OperationalAction
 from frostline.vision import classifier
@@ -61,8 +66,10 @@ from frostline.vision.schemas import (
     VisualReportVerifyRequest,
 )
 from frostline.vision.storage import (
+    delete_sanitized_image,
+    generate_presigned_image_url,
     read_sanitized_image,
-    save_sanitized_image,
+    save_sanitized_media,
     validate_and_sanitize_image,
 )
 
@@ -257,11 +264,12 @@ async def submit_visual_report(
                 status_code=status.HTTP_404_NOT_FOUND,
             )
 
+    actor_id = actor.id
     idem_key = (idempotency_key or "").strip() or str(uuid.uuid4())
     existing = (
         await session.execute(
             select(VisualReport).where(
-                VisualReport.reporter_user_id == actor.id,
+                VisualReport.reporter_user_id == actor_id,
                 VisualReport.idempotency_key == idem_key,
             )
         )
@@ -318,10 +326,15 @@ async def submit_visual_report(
         actor_role=actor.role_enum.value,
     )
 
-    # 6. Persist sanitized image outside webroot & store VisualReport (always unverified/estimated)
+    # 6. Persist sanitized image outside webroot (local dev / private S3 SSE-KMS in prod)
     now = datetime.now(UTC)
     report_id = uuid.uuid4()
-    storage_key = save_sanitized_image(district.code, report_id, sanitized.jpeg_bytes)
+    stored_media = save_sanitized_media(
+        district.code,
+        report_id,
+        sanitized.jpeg_bytes,
+        sha256=sanitized.sha256,
+    )
     resolved_settlement = settlement_code or geo_assessment.nearest_settlement_code
 
     report = VisualReport(
@@ -339,7 +352,10 @@ async def submit_visual_report(
         captured_at=captured_at or now,
         citizen_description=citizen_description.strip() if citizen_description else None,
         citizen_category=citizen_category.value if citizen_category else None,
-        image_storage_key=storage_key,
+        image_storage_backend=stored_media.backend,
+        image_storage_bucket=stored_media.bucket,
+        image_kms_key_id=stored_media.kms_key_id,
+        image_storage_key=stored_media.key,
         image_sha256=sanitized.sha256,
         image_dhash=sanitized.dhash,
         image_mime_type=sanitized.mime_type,
@@ -373,28 +389,77 @@ async def submit_visual_report(
         updated_at=now,
     )
     session.add(report)
+    try:
+        await session.flush()
 
-    await append_audit_record(
-        session,
-        actor_user_id=actor.id,
-        actor_role=actor.role_enum.value,
-        action="visual.report_submitted",
-        resource_type="visual_report",
-        resource_id=str(report.id),
-        district_code=district.code,
-        provenance=DataProvenance.ESTIMATED,
-        payload={
-            "cluster_id": str(convergence.cluster.id),
-            "ai_status": cv_result.inference_status.value,
-            "ai_category": cv_result.predicted_category.value,
-            "ai_confidence": cv_result.confidence,
-            "criticality_score": criticality.score,
-            "priority_level": criticality.priority_level.value,
-            "is_probable_duplicate": convergence.is_probable_duplicate,
-            "image_sha256": sanitized.sha256,
-        },
-    )
-    await session.commit()
+        await append_audit_record(
+            session,
+            actor_user_id=actor.id,
+            actor_role=actor.role_enum.value,
+            action="visual.report_submitted",
+            resource_type="visual_report",
+            resource_id=str(report.id),
+            district_code=district.code,
+            provenance=DataProvenance.ESTIMATED,
+            payload={
+                "cluster_id": str(convergence.cluster.id),
+                "ai_status": cv_result.inference_status.value,
+                "ai_category": cv_result.predicted_category.value,
+                "ai_confidence": cv_result.confidence,
+                "criticality_score": criticality.score,
+                "priority_level": criticality.priority_level.value,
+                "is_probable_duplicate": convergence.is_probable_duplicate,
+                "image_sha256": sanitized.sha256,
+            },
+        )
+        priority_sev = {
+            "P0": EventSeverity.CRITICAL,
+            "P1": EventSeverity.HIGH,
+            "P2": EventSeverity.WARNING,
+            "P3": EventSeverity.INFO,
+        }
+        vis_evt = await enqueue_domain_event(
+            session,
+            event_type="visual.incident_submitted",
+            district_code=district.code,
+            aggregate_type="visual_report",
+            aggregate_id=str(report.id),
+            severity=priority_sev.get(criticality.priority_level.value, EventSeverity.WARNING),
+            provenance=DataProvenance.ESTIMATED,
+            correlation_id=getattr(request.state, "request_id", None),
+            actor_user_id=actor.id,
+            payload={
+                "report_id": str(report.id),
+                "cluster_id": str(convergence.cluster.id),
+                "settlement_code": resolved_settlement,
+                "priority_level": criticality.priority_level.value,
+                "criticality_score": criticality.score,
+                "ai_predicted_category": cv_result.predicted_category.value,
+                "is_probable_duplicate": convergence.is_probable_duplicate,
+            },
+        )
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        delete_sanitized_image(
+            stored_media.key,
+            backend=stored_media.backend,
+            bucket=stored_media.bucket,
+        )
+        raced = (
+            await session.execute(
+                select(VisualReport).where(
+                    VisualReport.reporter_user_id == actor_id,
+                    VisualReport.idempotency_key == idem_key,
+                )
+            )
+        ).scalar_one_or_none()
+        if raced is not None:
+            response.status_code = status.HTTP_200_OK
+            return _to_report_response(raced, idempotent_replay=True)
+        raise
+
+    operational_broker.notify(district.code, vis_evt.sequence_no)
     await session.refresh(report)
 
     response.status_code = status.HTTP_201_CREATED
@@ -484,6 +549,7 @@ async def get_visual_report(
 @router.get("/reports/{report_id}/image")
 async def get_visual_report_image(
     report_id: uuid.UUID,
+    mode: str = Query(default="proxy", pattern="^(proxy|presigned)$"),
     actor: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Response:
@@ -502,7 +568,34 @@ async def get_visual_report_image(
             message="You are not authorized to view this incident photograph.",
             status_code=status.HTTP_403_FORBIDDEN,
         )
-    jpeg_bytes = read_sanitized_image(report.image_storage_key)
+
+    if mode == "presigned":
+        if report.image_storage_backend != "s3":
+            raise AppError(
+                code="presigned_url_unavailable_for_local_storage",
+                message="Presigned download URLs require S3 evidence storage; use mode=proxy.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+        download_url, ttl = generate_presigned_image_url(
+            report.image_storage_key,
+            bucket=report.image_storage_bucket,
+        )
+        return JSONResponse(
+            content={
+                "report_id": str(report.id),
+                "storage_backend": report.image_storage_backend,
+                "download_url": download_url,
+                "expires_in_seconds": ttl,
+                "sha256": report.image_sha256,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    jpeg_bytes = read_sanitized_image(
+        report.image_storage_key,
+        backend=report.image_storage_backend,
+        bucket=report.image_storage_bucket,
+    )
     return Response(
         content=jpeg_bytes,
         media_type="image/jpeg",
@@ -660,7 +753,29 @@ async def verify_visual_report(
             "linked_action_id": str(linked_action_id) if linked_action_id else None,
         },
     )
+    verify_evt = await enqueue_domain_event(
+        session,
+        event_type="visual.incident_verified",
+        district_code=report.district_code,
+        aggregate_type="visual_report",
+        aggregate_id=str(report.id),
+        severity=(
+            EventSeverity.HIGH
+            if body.verification_status == "responder_verified"
+            else EventSeverity.INFO
+        ),
+        provenance=DataProvenance(new_provenance),
+        actor_user_id=actor.id,
+        payload={
+            "report_id": str(report.id),
+            "cluster_id": str(report.cluster_id),
+            "verification_status": body.verification_status,
+            "verified_category": verified_cat,
+            "linked_action_id": str(linked_action_id) if linked_action_id else None,
+        },
+    )
     await session.commit()
+    operational_broker.notify(report.district_code, verify_evt.sequence_no)
     await session.refresh(report)
     return _to_report_response(report)
 

@@ -72,6 +72,10 @@ class VisualIncidentCluster(Base):
         CheckConstraint(VERIFICATION_STATUSES_SQL, name="verification_status_valid"),
         CheckConstraint(PROVENANCE_VALUES_SQL, name="provenance_valid"),
         CheckConstraint(PRIORITY_LEVELS_SQL, name="priority_level_valid"),
+        CheckConstraint(
+            "image_storage_backend IN ('local', 's3')",
+            name="ck_visual_reports_storage_backend",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -144,6 +148,10 @@ class VisualReport(Base):
         CheckConstraint(VERIFICATION_STATUSES_SQL, name="verification_status_valid"),
         CheckConstraint(PROVENANCE_VALUES_SQL, name="provenance_valid"),
         CheckConstraint(PRIORITY_LEVELS_SQL, name="priority_level_valid"),
+        CheckConstraint(
+            "image_storage_backend IN ('local', 's3')",
+            name="ck_visual_reports_storage_backend",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -175,6 +183,11 @@ class VisualReport(Base):
     citizen_category: Mapped[str | None] = mapped_column(String(48), nullable=True)
 
     # Sanitized Media & Perceptual Similarity
+    image_storage_backend: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="local", index=True
+    )
+    image_storage_bucket: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    image_kms_key_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
     image_storage_key: Mapped[str] = mapped_column(String(255), nullable=False)
     image_sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     image_dhash: Mapped[str] = mapped_column(String(16), nullable=False, index=True)

@@ -15,6 +15,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { CitizenVisualSnapPanel } from "@/components/CitizenVisualSnapPanel";
+import { OfflinePackPanel } from "@/components/OfflinePackPanel";
 import { PrimaryButton, SecondaryButton, TopographicBackdrop } from "@/components/ui/Primitives";
 import { VoiceMicButton } from "@/components/ui/VoiceMicButton";
 import { isSpeechSynthesisSupported, speakText, stopSpeaking } from "@/lib/voice";
@@ -30,15 +31,59 @@ import {
   type SettlementItem,
 } from "@/lib/api";
 import {
+  OfflineStorageExhaustedError,
   clearSubmittedOutboxItems,
   enqueueOfflineReport,
   listOutboxItems,
   readOfflineCache,
+  reconcileOutboxAcknowledgements,
   recoverInterruptedOutboxItems,
+  subscribeOfflineStateChanged,
   syncOutbox,
   writeOfflineCache,
+  type DeliveryStage,
   type OutboxItem,
 } from "@/lib/offlineOutbox";
+
+function deliveryStageBadge(stage: DeliveryStage): { label: string; className: string } {
+  switch (stage) {
+    case "acknowledged":
+      return {
+        label: "Acknowledged",
+        className: "bg-signal-verifiedBg text-signal-verified",
+      };
+    case "server_received":
+      return {
+        label: "Server Received",
+        className: "bg-sepal-soft text-sepal-ink",
+      };
+    case "synchronising":
+      return {
+        label: "Synchronising",
+        className: "bg-sky-50 text-sky-900",
+      };
+    case "permanent_failure":
+      return {
+        label: "Permanent Error",
+        className: "bg-signal-criticalBg text-signal-critical",
+      };
+    case "conflict":
+      return {
+        label: "Conflict",
+        className: "bg-signal-criticalBg text-signal-critical",
+      };
+    case "local_only":
+      return {
+        label: "Local Only",
+        className: "bg-signal-amberBg text-signal-amber",
+      };
+    default:
+      return {
+        label: "Queued",
+        className: "bg-signal-amberBg text-signal-amber",
+      };
+  }
+}
 
 interface CitizenWorkspaceProps {
   accessToken: string;
@@ -99,6 +144,8 @@ export function CitizenWorkspace({
       setWarnings(wRes.items);
       setWarningsCachedAt(null);
       setReports(rRes);
+      await reconcileOutboxAcknowledgements(rRes);
+      await refreshOutbox();
       await Promise.all([
         writeOfflineCache(`settlements:${districtCode}`, sRes.items),
         writeOfflineCache(`warnings:${districtCode}`, wRes.items),
@@ -117,7 +164,7 @@ export function CitizenWorkspace({
       }
       if (cr) setReports(cr.data);
     }
-  }, [accessToken, districtCode]);
+  }, [accessToken, districtCode, refreshOutbox]);
 
   const runSync = useCallback(
     async (forceRetry = false) => {
@@ -163,8 +210,10 @@ export function CitizenWorkspace({
 
     const onOnline = () => void runSync(true);
     window.addEventListener("online", onOnline);
+    const unsubQueue = subscribeOfflineStateChanged(() => void refreshOutbox());
     return () => {
       window.removeEventListener("online", onOnline);
+      unsubQueue();
       stopSpeaking();
     };
   }, [loadRemoteOrCache, refreshOutbox, runSync]);
@@ -193,25 +242,64 @@ export function CitizenWorkspace({
     e.preventDefault();
     setSubmitMessage(null);
     const chosen = settlements.find((s) => s.code === settlementCode);
-    await enqueueOfflineReport({
-      district_code: districtCode,
-      settlement_code: chosen?.code ?? null,
-      category,
-      severity,
-      title: title.trim(),
-      description: description.trim(),
-      latitude: chosen?.latitude ?? 32.5708,
-      longitude: chosen?.longitude ?? 77.0317,
-    });
+    try {
+      await enqueueOfflineReport({
+        district_code: districtCode,
+        settlement_code: chosen?.code ?? null,
+        category,
+        severity,
+        title: title.trim(),
+        description: description.trim(),
+        latitude: chosen?.latitude ?? 32.5708,
+        longitude: chosen?.longitude ?? 77.0317,
+      });
+    } catch (err) {
+      setSubmitMessage(
+        err instanceof OfflineStorageExhaustedError
+          ? err.message
+          : "Unable to save report offline on this device."
+      );
+      return;
+    }
     setTitle("");
     setDescription("");
     await refreshOutbox();
 
     if (typeof navigator === "undefined" || navigator.onLine) {
-      await runSync(true);
-      setSubmitMessage("Sent to your district relief team. You can track verification under My Reports.");
+      const res = await syncOutbox(
+        async (payload, key) => {
+          try {
+            const saved = await submitCommunityReport(accessToken, payload, key);
+            return {
+              ok: true,
+              status: saved.idempotent_replay ? 200 : 201,
+              reportId: saved.id,
+              idempotentReplay: saved.idempotent_replay,
+            };
+          } catch (err) {
+            if (err instanceof ApiClientError) {
+              return { ok: false, status: err.status, errorMessage: err.message };
+            }
+            throw err;
+          }
+        },
+        { forceRetry: true }
+      );
+      await refreshOutbox();
+      if (res.submitted > 0) {
+        await loadRemoteOrCache();
+        setSubmitMessage(
+          "Server received your report (awaiting control centre acknowledgement under My Reports)."
+        );
+      } else {
+        setSubmitMessage(
+          "Saved locally on this phone (NOT yet received by server). It will retry automatically."
+        );
+      }
     } else {
-      setSubmitMessage("Saved safely on this phone. It will upload automatically when signal returns.");
+      setSubmitMessage(
+        "LOCAL ONLY — saved on this phone (NOT delivered to control room yet). Auto-syncs when signal returns."
+      );
     }
   }
 
@@ -269,23 +357,34 @@ export function CitizenWorkspace({
           </div>
 
           <div className="mt-3 divide-y divide-canvas-border border-t border-canvas-border">
-            {outbox.slice(0, 4).map((item) => (
-              <div key={item.idempotencyKey} className="flex items-center justify-between gap-2 py-2.5 text-xs">
-                <span className="truncate font-medium text-ink-primary">{item.payload.title}</span>
-                <span
-                  className={`shrink-0 rounded-full px-2.5 py-0.5 font-semibold capitalize ${
-                    item.status === "submitted"
-                      ? "bg-signal-verifiedBg text-signal-verified"
-                      : item.status === "conflict" || item.status === "failed"
-                        ? "bg-signal-criticalBg text-signal-critical"
-                        : "bg-signal-amberBg text-signal-amber"
-                  }`}
+            {outbox.slice(0, 4).map((item) => {
+              const badge = deliveryStageBadge(item.deliveryStage);
+              return (
+                <div
+                  key={item.idempotencyKey}
+                  className="flex items-center justify-between gap-2 py-2.5 text-xs"
                 >
-                  {item.status}
-                  {item.retryCount > 0 && item.status === "failed" ? ` (#${item.retryCount})` : ""}
-                </span>
-              </div>
-            ))}
+                  <div className="min-w-0">
+                    <span className="block truncate font-medium text-ink-primary">
+                      {item.payload.title}
+                    </span>
+                    {item.lastError && item.status !== "submitted" && (
+                      <span className="block truncate text-[11px] text-signal-critical">
+                        {item.lastError}
+                      </span>
+                    )}
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 font-semibold ${badge.className}`}
+                  >
+                    {badge.label}
+                    {item.retryCount > 0 && item.deliveryStage === "queued"
+                      ? ` (#${item.retryCount})`
+                      : ""}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -345,6 +444,8 @@ export function CitizenWorkspace({
           </section>
 
           {/* Local Warnings List */}
+          <OfflinePackPanel districtCode={districtCode} />
+
           <section className="rounded-2xl border border-canvas-border bg-white p-5 shadow-instrument sm:p-6">
             <h2 className="text-base font-semibold text-ink-primary">
               {t("citizen.warningsHeading")}

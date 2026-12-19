@@ -17,11 +17,13 @@ venv/
 dist/
 build/
 
-# Node / Frontend
+# Node / Frontend / AWS CDK
 node_modules/
 apps/web/dist/
 apps/web/dev-dist/
 apps/web/.vite/
+infra/aws-cdk/cdk.out/
+infra/aws-cdk/dist/
 coverage/
 playwright-report/
 test-results/

@@ -1,6 +1,15 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Bot, Plus, Send, ShieldCheck, Volume2, VolumeX } from "lucide-react";
+import {
+  AlertTriangle,
+  Bot,
+  FileText,
+  Plus,
+  Send,
+  ShieldCheck,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import { ProvenanceBadge } from "@/components/ProvenanceBadge";
 import { PrimaryButton, SecondaryButton } from "@/components/ui/Primitives";
 import { VoiceMicButton } from "@/components/ui/VoiceMicButton";
@@ -8,12 +17,14 @@ import {
   ApiClientError,
   createAgentConversation,
   fetchAgentStatus,
+  generateSituationBrief,
   getAgentConversation,
   listAgentConversations,
   sendAgentMessage,
   type AgentMessageItem,
   type AgentStatusResponse,
   type ConversationSummary,
+  type SituationBriefResponse,
 } from "@/lib/api";
 import {
   isSpeechSynthesisSupported,
@@ -42,6 +53,8 @@ export function AgentAssistantPanel({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [brief, setBrief] = useState<SituationBriefResponse | null>(null);
+  const [briefLoading, setBriefLoading] = useState(false);
 
   const isCitizenMode = mode === "citizen";
   const ttsSupported = isSpeechSynthesisSupported();
@@ -146,6 +159,27 @@ export function AgentAssistantPanel({
     }
   }
 
+  async function handleGenerateBrief() {
+    setBriefLoading(true);
+    setError(null);
+    try {
+      const lang = normalizeAppLanguage(i18n.language);
+      const res = await generateSituationBrief(accessToken, districtCode, {
+        language: lang,
+        preferBedrock: true,
+      });
+      setBrief(res);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? `${err.message} (${err.code})`
+          : "Unable to generate situation brief."
+      );
+    } finally {
+      setBriefLoading(false);
+    }
+  }
+
   function toggleSpeakMessage(msgId: string, content: string) {
     if (speakingMsgId === msgId) {
       stopSpeaking();
@@ -209,6 +243,16 @@ export function AgentAssistantPanel({
               )}
             </span>
           )}
+          {!isCitizenMode && (
+            <SecondaryButton
+              type="button"
+              disabled={briefLoading}
+              onClick={() => void handleGenerateBrief()}
+            >
+              <FileText className="h-4 w-4" />
+              {briefLoading ? "Generating Brief…" : "Situation Brief"}
+            </SecondaryButton>
+          )}
           <SecondaryButton type="button" onClick={() => void handleNewConversation()}>
             <Plus className="h-4 w-4" />
             {isCitizenMode ? t("chat.newSession") : "New Session"}
@@ -226,7 +270,8 @@ export function AgentAssistantPanel({
           ) : (
             <>
               <p className="font-semibold">
-                Live AI responses disabled until AWS credentials are configured.
+                Live AI chat disabled until AWS credentials are configured; deterministic Situation
+                Brief fallback remains operational.
               </p>
               <p className="mt-1">{statusInfo.reason}</p>
               <p className="mt-1.5 font-mono text-[11px] opacity-90">
@@ -234,6 +279,82 @@ export function AgentAssistantPanel({
               </p>
             </>
           )}
+        </div>
+      )}
+
+      {!isCitizenMode && brief && (
+        <div
+          aria-label="Structured Situation Brief"
+          className="mt-4 space-y-3 rounded-xl border border-canvas-border bg-canvas-ground p-4 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-canvas-border pb-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-ink-primary">
+                Situation Brief · {brief.district_code}
+              </span>
+              <span
+                className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                  brief.generation_mode === "bedrock_ai"
+                    ? "border-signal-verifiedBorder bg-signal-verifiedBg text-signal-verified"
+                    : "border-signal-amberBorder bg-signal-amberBg text-signal-amber"
+                }`}
+              >
+                {brief.generation_mode === "bedrock_ai"
+                  ? "Bedrock AI Grounded"
+                  : `Deterministic Fallback (${brief.fallback_reason ?? "offline"})`}
+              </span>
+            </div>
+            <span className="font-medium text-ink-muted">Human Approval Required</span>
+          </div>
+
+          <p className="leading-relaxed text-ink-primary">{brief.executive_summary}</p>
+
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="rounded-lg border border-canvas-border bg-white p-3">
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                Verified Facts &amp; Forecasts
+              </p>
+              <ul className="mt-1.5 space-y-1.5">
+                {brief.facts_and_forecasts.map((item, idx) => (
+                  <li key={`fact-${idx}`} className="flex items-start gap-2 text-ink-primary">
+                    <ProvenanceBadge provenance={item.provenance} />
+                    <span>{item.statement}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="rounded-lg border border-canvas-border bg-white p-3">
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                Deterministic Estimates
+              </p>
+              <ul className="mt-1.5 space-y-1.5">
+                {brief.deterministic_estimates.map((item, idx) => (
+                  <li key={`est-${idx}`} className="flex items-start gap-2 text-ink-primary">
+                    <ProvenanceBadge provenance={item.provenance} />
+                    <span>{item.statement}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+
+          {brief.missing_or_stale_data.length > 0 && (
+            <p className="rounded-lg bg-canvas-rail px-3 py-2 text-[11px] text-ink-secondary">
+              <strong>Missing / Stale Data:</strong> {brief.missing_or_stale_data.join(" · ")}
+            </p>
+          )}
+
+          <div className="rounded-lg border border-sepal/35 bg-sepal-soft/50 p-3">
+            <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-sepal-ink">
+              Commander Recommendations (Human Approval Mandatory)
+            </p>
+            <ul className="mt-1.5 list-disc space-y-1 pl-4 text-ink-primary">
+              {brief.commander_recommendations.map((rec, idx) => (
+                <li key={`rec-${idx}`}>{rec}</li>
+              ))}
+            </ul>
+          </div>
         </div>
       )}
 

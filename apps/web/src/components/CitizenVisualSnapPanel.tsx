@@ -20,14 +20,35 @@ import {
   type VisualReportItem,
 } from "@/lib/api";
 import {
+  OfflineStorageExhaustedError,
   clearSubmittedVisualOutboxItems,
   compressImageForUpload,
   enqueueOfflineVisualReport,
   listVisualOutboxItems,
   recoverInterruptedVisualOutboxItems,
   syncVisualOutbox,
+  type DeliveryStage,
   type VisualOutboxItem,
 } from "@/lib/offlineOutbox";
+
+function visualStageLabel(stage: DeliveryStage): string {
+  switch (stage) {
+    case "local_only":
+      return "Local Only";
+    case "queued":
+      return "Queued";
+    case "synchronising":
+      return "Synchronising";
+    case "server_received":
+      return "Server Received";
+    case "acknowledged":
+      return "Acknowledged";
+    case "permanent_failure":
+      return "Permanent Error";
+    case "conflict":
+      return "Conflict";
+  }
+}
 
 const VISUAL_CATEGORIES: VisualIncidentCategory[] = [
   "snow_blocked_road",
@@ -237,7 +258,9 @@ export function CitizenVisualSnapPanel({
 
       if (typeof navigator === "undefined" || navigator.onLine) {
         await runSync(true);
-        setStatusNotice("Photograph uploaded and assessed. Awaiting field responder verification.");
+        setStatusNotice(
+          "Photograph received by server — awaiting field responder acknowledgement."
+        );
       } else {
         setStatusNotice(t("visual.savedOffline"));
       }
@@ -245,6 +268,12 @@ export function CitizenVisualSnapPanel({
       setPhotoBlob(null);
       if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
       setPhotoPreviewUrl(null);
+    } catch (err) {
+      setPhotoError(
+        err instanceof OfflineStorageExhaustedError
+          ? err.message
+          : "Unable to save photograph locally on this device."
+      );
     } finally {
       setSubmitting(false);
     }
@@ -300,15 +329,18 @@ export function CitizenVisualSnapPanel({
                   </span>
                 </span>
                 <span
-                  className={`rounded-full px-2 py-0.5 font-semibold capitalize ${
-                    item.status === "submitted"
+                  className={`rounded-full px-2 py-0.5 font-semibold ${
+                    item.deliveryStage === "acknowledged"
                       ? "bg-signal-verifiedBg text-signal-verified"
-                      : item.status === "failed" || item.status === "conflict"
-                        ? "bg-signal-criticalBg text-signal-critical"
-                        : "bg-signal-amberBg text-signal-amber"
+                      : item.deliveryStage === "server_received"
+                        ? "bg-sepal-soft text-sepal-ink"
+                        : item.deliveryStage === "permanent_failure" ||
+                            item.deliveryStage === "conflict"
+                          ? "bg-signal-criticalBg text-signal-critical"
+                          : "bg-signal-amberBg text-signal-amber"
                   }`}
                 >
-                  {item.status}
+                  {visualStageLabel(item.deliveryStage)}
                 </span>
               </div>
             ))}

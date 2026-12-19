@@ -6,10 +6,18 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: frostline-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   api:
-    name: API Lint, Migrations & Pytest (PostGIS)
+    name: API Lint, Migration Reversibility & Pytest (PostGIS)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgis/postgis:16-3.4-alpine
@@ -34,22 +42,26 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
-      - name: Install API dependencies
+      - name: Install API dependencies (frozen)
         working-directory: apps/api
-        run: uv sync --extra dev
+        run: uv sync --frozen --extra dev
       - name: Lint API with Ruff
         working-directory: apps/api
         run: uv run ruff check src tests
-      - name: Run Alembic migrations
+      - name: Verify Alembic upgrade, downgrade & re-upgrade safety
         working-directory: apps/api
-        run: uv run alembic upgrade head
+        run: |
+          uv run alembic upgrade head
+          uv run alembic downgrade 20261217_0007
+          uv run alembic upgrade head
       - name: Run Pytest suite
         working-directory: apps/api
         run: uv run pytest -v
 
   web:
-    name: Web Typecheck, Lint, Test & Build
+    name: Web Typecheck, Lint, Test & PWA Build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -72,3 +84,101 @@ jobs:
       - name: Production PWA build
         working-directory: apps/web
         run: npm run build
+
+  cdk:
+    name: AWS CDK Typecheck, Security Assertions & Synth
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: infra/aws-cdk/package-lock.json
+      - name: Install CDK dependencies
+        working-directory: infra/aws-cdk
+        run: npm ci
+      - name: Typecheck CDK
+        working-directory: infra/aws-cdk
+        run: npm run typecheck
+      - name: Run CDK assertion tests
+        working-directory: infra/aws-cdk
+        run: npm run test
+      - name: Synthesize staging & production CloudFormation templates
+        working-directory: infra/aws-cdk
+        run: |
+          npm run synth:staging -- --quiet
+          npm run synth -- --quiet
+      - name: Upload synthesized CloudFormation templates for IaC security scan
+        uses: actions/upload-artifact@v4
+        with:
+          name: cdk-out
+          path: infra/aws-cdk/cdk.out/*.template.json
+          retention-days: 1
+
+  security:
+    name: Dependency, Secret, Container & IaC Security Scans
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [cdk]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Download synthesized CloudFormation templates
+        uses: actions/download-artifact@v4
+        with:
+          name: cdk-out
+          path: infra/aws-cdk/cdk.out
+
+      - name: Audit Python production dependencies (pip-audit)
+        working-directory: apps/api
+        run: |
+          uv export --frozen --no-dev --no-hashes --no-emit-project -o /tmp/api-requirements.txt
+          uvx pip-audit -r /tmp/api-requirements.txt
+
+      - name: Audit Web runtime npm dependencies
+        working-directory: apps/web
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Audit CDK runtime npm dependencies
+        working-directory: infra/aws-cdk
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Scan repository for hardcoded secrets & Dockerfile/IaC misconfigurations (Trivy)
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: secret,misconfig
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+      - name: Build & scan API and Lambda worker container images (Trivy)
+        run: |
+          docker build -t frostline-api:ci apps/api
+          docker build -f apps/api/Dockerfile.lambda -t frostline-workers:ci apps/api
+
+      - name: Trivy scan API container image (HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          image-ref: frostline-api:ci
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Trivy scan Lambda worker container image (HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          image-ref: frostline-workers:ci
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"

@@ -1,5 +1,6 @@
 import type { DataProvenance } from "@/lib/provenance";
 import type { OfflineReportPayload } from "@/lib/offlineOutbox";
+import { buildTraceHeaders, recordApiTelemetry } from "@/lib/telemetry";
 
 export const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000/api/v1";
@@ -348,6 +349,24 @@ export class ApiClientError extends Error {
 }
 
 async function parseResponse<T>(res: Response): Promise<T> {
+  const reqId = res.headers?.get("x-request-id") ?? "";
+  const tp = res.headers?.get("traceparent") ?? "";
+  const traceId = tp.split("-")[1] ?? "";
+  if (res.url) {
+    try {
+      const parsedUrl = new URL(res.url, "http://localhost");
+      recordApiTelemetry({
+        endpoint: parsedUrl.pathname,
+        method: "HTTP",
+        status: res.status,
+        durationMs: 0,
+        traceId,
+        requestId: reqId,
+      });
+    } catch {
+      // Ignore synthetic Response URLs in unit tests
+    }
+  }
   if (res.status === 204) {
     return undefined as T;
   }
@@ -362,6 +381,7 @@ async function parseResponse<T>(res: Response): Promise<T> {
 
 function authHeaders(accessToken: string, extra?: Record<string, string>): HeadersInit {
   return {
+    ...buildTraceHeaders(),
     Authorization: `Bearer ${accessToken}`,
     ...extra,
   };
@@ -770,7 +790,8 @@ export async function sendAgentMessage(
   accessToken: string,
   conversationId: string,
   content: string,
-  language: "en" | "hi" | "bn" = "en"
+  language: "en" | "hi" | "bn" = "en",
+  allowDeterministicFallback = false
 ): Promise<{
   conversation_id: string;
   user_message: AgentMessageItem;
@@ -780,7 +801,53 @@ export async function sendAgentMessage(
     await fetch(`${API_BASE_URL}/agent/conversations/${conversationId}/messages`, {
       method: "POST",
       headers: authHeaders(accessToken, { "Content-Type": "application/json" }),
-      body: JSON.stringify({ content, language }),
+      body: JSON.stringify({
+        content,
+        language,
+        allow_deterministic_fallback: allowDeterministicFallback,
+      }),
+    })
+  );
+}
+
+export interface GroundedStatementItem {
+  category: "verified_fact" | "live_forecast" | "deterministic_estimate" | "missing_data";
+  provenance: DataProvenance;
+  source_ref: string;
+  statement: string;
+}
+
+export interface SituationBriefResponse {
+  district_code: string;
+  generated_at: string;
+  generation_mode: "bedrock_ai" | "deterministic_fallback";
+  model_id: string | null;
+  fallback_reason: string | null;
+  executive_summary: string;
+  facts_and_forecasts: GroundedStatementItem[];
+  deterministic_estimates: GroundedStatementItem[];
+  missing_or_stale_data: string[];
+  commander_recommendations: string[];
+  evidence: EvidenceRecord[];
+  guardrails_triggered: string[];
+  requires_human_approval: boolean;
+  advisory_notice: string;
+}
+
+export async function generateSituationBrief(
+  accessToken: string,
+  districtCode: string,
+  options?: { focusSettlementCode?: string; language?: "en" | "hi" | "bn"; preferBedrock?: boolean }
+): Promise<SituationBriefResponse> {
+  return parseResponse(
+    await fetch(`${API_BASE_URL}/agent/districts/${districtCode}/situation-brief`, {
+      method: "POST",
+      headers: authHeaders(accessToken, { "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        focus_settlement_code: options?.focusSettlementCode ?? null,
+        language: options?.language ?? "en",
+        prefer_bedrock_narrative: options?.preferBedrock ?? true,
+      }),
     })
   );
 }
@@ -1082,5 +1149,412 @@ export interface DemGridResponse {
 export async function fetchDistrictDemGrid(districtCode: string): Promise<DemGridResponse> {
   return parseResponse(
     await fetch(`${API_BASE_URL}/geo/districts/${districtCode}/dem-grid`)
+  );
+}
+
+// ─── Downloadable District Offline Pack (Stage 3 Offline Resilience) ────────
+
+export interface OfflinePackContact {
+  label: string;
+  phone: string;
+  category: string;
+  availability: string;
+  provenance: DataProvenance;
+  source: string;
+}
+
+export interface OfflinePackFacility {
+  code: string;
+  name: string;
+  facility_type: string;
+  settlement_code: string;
+  latitude: number;
+  longitude: number;
+  elevation_m: number;
+  helpline: string;
+  operational_note: string;
+  provenance: DataProvenance;
+  source: string;
+}
+
+export interface OfflinePackWeatherItem {
+  settlement_code: string;
+  settlement_name: string;
+  freshness_status: string;
+  age_minutes: number | null;
+  observation_type: string | null;
+  temperature_c: number | null;
+  snowfall_cm: number | null;
+  next_24h_snowfall_cm: number | null;
+  wind_speed_kmh: number | null;
+  freezing_level_m: number | null;
+  fetched_at: string | null;
+  expires_at: string | null;
+}
+
+export interface DistrictOfflinePackPayload {
+  pack_version: string;
+  generated_at: string;
+  pack_sha256: string;
+  district: {
+    code: string;
+    name: string;
+    headquarters: string;
+    region_code: string;
+    min_elevation_m: number;
+    max_elevation_m: number;
+    provenance?: DataProvenance;
+  };
+  settlements: Array<{
+    code: string;
+    name: string;
+    valley: string;
+    settlement_type: string;
+    latitude: number;
+    longitude: number;
+    elevation_m: number;
+    provenance: DataProvenance;
+    source: string;
+  }>;
+  mountain_passes: Array<{
+    code: string;
+    name: string;
+    highway_ref: string | null;
+    latitude: number;
+    longitude: number;
+    elevation_m: number;
+    is_tunnel: boolean;
+    operational_status: string;
+    status_provenance: DataProvenance | null;
+    status_updated_at: string | null;
+  }>;
+  road_segments: Array<{
+    code: string;
+    name: string;
+    highway_ref: string | null;
+    from_node_code: string;
+    to_node_code: string;
+    pass_code: string | null;
+    length_km: number;
+    max_elevation_m: number;
+    operational_status: string;
+    status_updated_at: string | null;
+  }>;
+  supply_depots: Array<{
+    code: string;
+    name: string;
+    depot_type: string;
+    settlement_code: string | null;
+    latitude: number;
+    longitude: number;
+    elevation_m: number;
+    provenance: DataProvenance;
+  }>;
+  emergency_facilities: OfflinePackFacility[];
+  emergency_contacts: OfflinePackContact[];
+  latest_weather: OfflinePackWeatherItem[];
+  map_tile_manifest: {
+    cache_name: string;
+    zooms: number[];
+    bounds?: { south: number; north: number; west: number; east: number };
+    tile_urls: string[];
+  };
+}
+
+export async function fetchDistrictOfflinePack(
+  districtCode: string
+): Promise<DistrictOfflinePackPayload> {
+  return parseResponse(
+    await fetch(`${API_BASE_URL}/geo/districts/${districtCode}/offline-pack`)
+  );
+}
+
+// ─── Stage 7: Emergency Intelligence & Geospatial Risk ─────────────────────
+
+export interface IntelligenceFactorItem {
+  factor: string;
+  weight: number;
+  raw_score_0_100: number;
+  weighted_contribution: number;
+  data_available: boolean;
+  explanation: string;
+}
+
+export interface BlockedRoadDetectionItem {
+  segment_code: string;
+  segment_name: string;
+  highway_ref: string;
+  from_node_code: string;
+  to_node_code: string;
+  pass_code: string | null;
+  official_status: string;
+  detection_state:
+    | "confirmed_blocked"
+    | "confirmed_restricted"
+    | "suspected_blocked_unverified"
+    | "passable_or_unknown";
+  is_bridge_corridor: boolean;
+  matched_report_count: number;
+  matched_visual_cluster_count: number;
+  corroborated_report_count: number;
+  nearest_report_distance_m: number | null;
+  evidence_summary: string;
+  provenance: DataProvenance;
+  requires_field_verification: boolean;
+}
+
+export interface EvacuationRouteOption {
+  rank: number;
+  destination_code: string;
+  destination_name: string;
+  destination_type: "supply_depot_hub" | "tunnel_exit" | "target_settlement";
+  is_primary: boolean;
+  node_codes: string[];
+  segment_codes: string[];
+  passes_traversed: string[];
+  restricted_segments: string[];
+  suspected_blocked_segments: string[];
+  total_distance_km: number;
+  detour_delta_km: number;
+  max_elevation_m: number;
+  estimated_travel_minutes: number;
+  route_risk_score: number;
+  route_status: "passable" | "restricted_caution" | "suspected_hazard";
+  explanation: string;
+}
+
+export interface SettlementEvacuationPlan {
+  district_code: string;
+  origin_settlement_code: string;
+  origin_settlement_name: string;
+  origin_valley: string;
+  origin_elevation_m: number;
+  evaluated_at: string;
+  avoid_suspected_blockages: boolean;
+  evacuation_feasibility:
+    | "direct_passable"
+    | "detour_only"
+    | "restricted_caution"
+    | "airlift_or_clearance_required";
+  primary_route: EvacuationRouteOption | null;
+  alternative_routes: EvacuationRouteOption[];
+  blocked_corridors_affecting_origin: string[];
+  provenance: DataProvenance;
+  assumptions: string[];
+  data_limitations: string[];
+  requires_human_approval: boolean;
+  advisory_notice: string;
+}
+
+export interface PrioritisedEmergencyItem {
+  rank: number;
+  source_type: "community_report" | "visual_cluster";
+  source_id: string;
+  district_code: string;
+  title: string;
+  raw_category: string;
+  unified_hazard_class:
+    | "life_safety_rescue"
+    | "avalanche_slide"
+    | "corridor_blockage"
+    | "infrastructure_failure"
+    | "survival_shortage"
+    | "severe_weather_hazard";
+  verification_status: string;
+  provenance: DataProvenance;
+  priority_score: number;
+  priority_tier: "P0" | "P1" | "P2" | "P3";
+  confidence: number;
+  latitude: number;
+  longitude: number;
+  nearest_settlement_code: string | null;
+  nearest_settlement_name: string | null;
+  nearest_road_segment_code: string | null;
+  corridor_is_bridge: boolean;
+  estimated_exposed_population: number | null;
+  exposure_basis: "verified_demographics" | "census_2011_fallback" | "unavailable";
+  corroboration_count: number;
+  created_at: string;
+  factors: IntelligenceFactorItem[];
+  recommended_action: string;
+  requires_human_approval: boolean;
+  data_limitations: string[];
+}
+
+export interface SettlementGeospatialRiskItem {
+  settlement_code: string;
+  settlement_name: string;
+  valley: string;
+  latitude: number;
+  longitude: number;
+  elevation_m: number;
+  composite_geospatial_risk_score: number;
+  risk_band: "low" | "moderate" | "high" | "critical";
+  isolation_risk_score: number;
+  active_incidents_within_10km: number;
+  high_priority_incidents_within_10km: number;
+  suspected_corridor_blockages: number;
+  confirmed_corridor_blockages: number;
+  evacuation_feasibility:
+    | "direct_passable"
+    | "detour_only"
+    | "restricted_caution"
+    | "airlift_or_clearance_required";
+  primary_evacuation_hub: string | null;
+  primary_evacuation_km: number | null;
+  alternative_route_count: number;
+  exposed_population: number | null;
+  vulnerable_population: number | null;
+  vulnerable_share_pct: number | null;
+  exposure_basis: "verified_demographics" | "census_2011_fallback" | "unavailable";
+  exposure_provenance: DataProvenance;
+  risk_radius_m: number;
+  key_risk_drivers: string[];
+  data_limitations: string[];
+}
+
+export interface EnhancedResourceAllocationItem {
+  rank: number;
+  settlement_code: string;
+  settlement_name: string;
+  valley: string;
+  category: string;
+  unit: string;
+  allocation_urgency_score: number;
+  priority_tier: "P0" | "P1" | "P2" | "P3";
+  deficit_quantity: number;
+  recommended_quantity: number;
+  unmet_quantity: number;
+  source_depot_code: string | null;
+  source_depot_name: string | null;
+  dispatch_mode:
+    | "ground_convoy"
+    | "detour_convoy"
+    | "clearance_then_convoy"
+    | "airlift_review_required";
+  route_passable: boolean;
+  route_distance_km: number | null;
+  estimated_travel_minutes: number | null;
+  route_nodes: string[];
+  route_segments: string[];
+  active_incident_severity_boost: number;
+  score_factors: IntelligenceFactorItem[];
+  action_note: string;
+  decision_status: "recommendation_only";
+  requires_human_approval: boolean;
+}
+
+export interface DistrictGeospatialIntelligence {
+  district_code: string;
+  evaluated_at: string;
+  methodology_version: string;
+  deterministic_offline_capable: boolean;
+  requires_human_approval: boolean;
+  advisory_notice: string;
+  total_verified_or_census_population_exposed: number;
+  verified_population_settlements: number;
+  census_fallback_settlements: number;
+  confirmed_blocked_roads: number;
+  suspected_blocked_roads: number;
+  cut_off_settlements: number;
+  blocked_roads: BlockedRoadDetectionItem[];
+  settlement_risk_zones: SettlementGeospatialRiskItem[];
+  prioritised_incidents: {
+    district_code: string;
+    methodology_version: string;
+    evaluated_at: string;
+    weights: Record<string, number>;
+    total_incidents: number;
+    p0_count: number;
+    p1_count: number;
+    p2_count: number;
+    p3_count: number;
+    requires_human_approval: boolean;
+    advisory_notice: string;
+    items: PrioritisedEmergencyItem[];
+  };
+  resource_allocations: {
+    district_code: string;
+    methodology_version: string;
+    target_days_coverage: number;
+    avoid_suspected_blockages: boolean;
+    evaluated_at: string;
+    weights: Record<string, number>;
+    decision_status: "recommendation_only";
+    requires_human_approval: boolean;
+    advisory_notice: string;
+    provenance: DataProvenance;
+    total_recommendations: number;
+    unmet_critical_count: number;
+    items: EnhancedResourceAllocationItem[];
+  };
+  assumptions: string[];
+}
+
+export async function fetchDistrictGeospatialIntelligence(
+  accessToken: string,
+  districtCode: string,
+  options?: { targetDays?: number; avoidSuspectedBlockages?: boolean }
+): Promise<DistrictGeospatialIntelligence> {
+  const params = new URLSearchParams();
+  if (options?.targetDays) params.set("target_days", String(options.targetDays));
+  if (options?.avoidSuspectedBlockages) params.set("avoid_suspected_blockages", "true");
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  return parseResponse(
+    await fetch(`${API_BASE_URL}/intelligence/districts/${districtCode}/summary${qs}`, {
+      headers: authHeaders(accessToken),
+    })
+  );
+}
+
+export async function fetchSettlementEvacuationRoutes(
+  accessToken: string,
+  districtCode: string,
+  originSettlementCode: string,
+  avoidSuspectedBlockages = false
+): Promise<SettlementEvacuationPlan> {
+  const params = new URLSearchParams({
+    origin_settlement_code: originSettlementCode,
+    avoid_suspected_blockages: avoidSuspectedBlockages ? "true" : "false",
+  });
+  return parseResponse(
+    await fetch(
+      `${API_BASE_URL}/intelligence/districts/${districtCode}/routes/evacuation?${params.toString()}`,
+      { headers: authHeaders(accessToken) }
+    )
+  );
+}
+
+export async function approveRecommendationDraft(
+  accessToken: string,
+  districtCode: string,
+  payload: {
+    settlement_code: string;
+    recommendation_type: "evacuation_corridor" | "resource_staging" | "incident_triage";
+    title: string;
+    rationale: string;
+    priority: "P0" | "P1" | "P2" | "P3";
+    source_reference?: string;
+    estimated_quantity_note?: string;
+  }
+): Promise<{
+  action_id: string;
+  district_code: string;
+  settlement_code: string;
+  status: string;
+  title: string;
+  requires_dispatch_approval: boolean;
+  audit_recorded: boolean;
+  advisory_notice: string;
+}> {
+  return parseResponse(
+    await fetch(
+      `${API_BASE_URL}/intelligence/districts/${districtCode}/recommendations/approve-draft`,
+      {
+        method: "POST",
+        headers: authHeaders(accessToken, { "Content-Type": "application/json" }),
+        body: JSON.stringify(payload),
+      }
+    )
   );
 }

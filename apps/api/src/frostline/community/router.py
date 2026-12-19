@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 from sqlalchemy import desc, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from frostline.audit.service import append_audit_record
@@ -32,6 +33,9 @@ from frostline.core.provenance import DataProvenance
 from frostline.core.rate_limit import enforce_rate_limit
 from frostline.db.models import District, User, UserRole
 from frostline.db.session import get_db_session
+from frostline.events.broker import operational_broker
+from frostline.events.models import EventSeverity
+from frostline.events.publisher import enqueue_domain_event
 from frostline.geospatial.models import MountainPass, OperationalStatus, Settlement
 from frostline.operations.models import AlertStatus, OperationalAlert
 
@@ -104,13 +108,14 @@ async def submit_community_report(
                 status_code=status.HTTP_404_NOT_FOUND,
             )
 
+    actor_id = actor.id
     resolved_key = (idempotency_key or str(uuid.uuid4())).strip()
 
     # Exact idempotent replay check (essential for offline PWA outbox retries)
     existing = (
         await session.execute(
             select(CommunityReport)
-            .where(CommunityReport.reporter_user_id == actor.id)
+            .where(CommunityReport.reporter_user_id == actor_id)
             .where(CommunityReport.idempotency_key == resolved_key)
         )
     ).scalar_one_or_none()
@@ -173,25 +178,66 @@ async def submit_community_report(
         updated_at=now,
     )
     session.add(report)
-    await session.flush()
+    try:
+        await session.flush()
 
-    await append_audit_record(
-        session,
-        actor_user_id=actor.id,
-        actor_role=actor.role_enum.value,
-        action="community.report_submitted",
-        resource_type="community_report",
-        resource_id=str(report.id),
-        district_code=district.code,
-        provenance=DataProvenance.ESTIMATED,
-        payload={
-            "category": report.category,
-            "severity": report.severity,
-            "settlement_code": report.settlement_code,
-            "possible_duplicate": str(possible_dup_id) if possible_dup_id else None,
-        },
-    )
-    await session.commit()
+        await append_audit_record(
+            session,
+            actor_user_id=actor.id,
+            actor_role=actor.role_enum.value,
+            action="community.report_submitted",
+            resource_type="community_report",
+            resource_id=str(report.id),
+            district_code=district.code,
+            provenance=DataProvenance.ESTIMATED,
+            payload={
+                "category": report.category,
+                "severity": report.severity,
+                "settlement_code": report.settlement_code,
+                "possible_duplicate": str(possible_dup_id) if possible_dup_id else None,
+            },
+        )
+        sev_map = {
+            "critical": EventSeverity.CRITICAL,
+            "high": EventSeverity.HIGH,
+            "medium": EventSeverity.WARNING,
+            "low": EventSeverity.INFO,
+        }
+        outbox_evt = await enqueue_domain_event(
+            session,
+            event_type="emergency.report_submitted",
+            district_code=district.code,
+            aggregate_type="community_report",
+            aggregate_id=str(report.id),
+            severity=sev_map.get(report.severity, EventSeverity.WARNING),
+            provenance=DataProvenance.ESTIMATED,
+            correlation_id=getattr(request.state, "request_id", None),
+            actor_user_id=actor.id,
+            payload={
+                "report_id": str(report.id),
+                "settlement_code": report.settlement_code,
+                "category": report.category,
+                "severity": report.severity,
+                "title": report.title,
+                "verification_status": report.verification_status,
+            },
+        )
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raced = (
+            await session.execute(
+                select(CommunityReport)
+                .where(CommunityReport.reporter_user_id == actor_id)
+                .where(CommunityReport.idempotency_key == resolved_key)
+            )
+        ).scalar_one_or_none()
+        if raced is not None:
+            response.status_code = status.HTTP_200_OK
+            return _to_report_response(raced, idempotent_replay=True)
+        raise
+
+    operational_broker.notify(district.code, outbox_evt.sequence_no)
     await session.refresh(report)
     response.status_code = status.HTTP_201_CREATED
     return _to_report_response(report, idempotent_replay=False)
@@ -354,7 +400,28 @@ async def verify_community_report(
         provenance=DataProvenance(new_provenance),
         payload={"notes": body.notes.strip(), "new_version": body.expected_version + 1},
     )
+    verify_evt = await enqueue_domain_event(
+        session,
+        event_type="emergency.report_verified",
+        district_code=report.district_code,
+        aggregate_type="community_report",
+        aggregate_id=str(report.id),
+        severity=(
+            EventSeverity.HIGH
+            if body.verification_status == VerificationStatus.RESPONDER_VERIFIED.value
+            else EventSeverity.INFO
+        ),
+        provenance=DataProvenance(new_provenance),
+        actor_user_id=actor.id,
+        payload={
+            "report_id": str(report.id),
+            "settlement_code": report.settlement_code,
+            "verification_status": body.verification_status,
+            "new_version": body.expected_version + 1,
+        },
+    )
     await session.commit()
+    operational_broker.notify(report.district_code, verify_evt.sequence_no)
     refreshed = await session.get(CommunityReport, report.id)
     assert refreshed is not None
     await session.refresh(refreshed)

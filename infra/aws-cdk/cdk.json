@@ -1,0 +1,13 @@
+{
+  "app": "npx tsx bin/frostline.ts",
+  "watch": {
+    "include": ["**"],
+    "exclude": ["cdk.out", "node_modules", "dist"]
+  },
+  "context": {
+    "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
+    "@aws-cdk/core:checkSecretUsage": true,
+    "@aws-cdk/aws-iam:minimizePolicies": true,
+    "@aws-cdk/core:defaultCrossStackReferences": "strong"
+  }
+}

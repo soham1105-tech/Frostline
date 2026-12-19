@@ -1,23 +1,41 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Wifi, WifiOff } from "lucide-react";
+import { CloudOff, Wifi, WifiOff } from "lucide-react";
+
+import {
+  countUnsyncedOutboxItems,
+  subscribeOfflineStateChanged,
+} from "@/lib/offlineOutbox";
 
 export function OfflineIndicator() {
   const { t } = useTranslation();
   const [online, setOnline] = useState<boolean>(() =>
     typeof navigator === "undefined" ? true : navigator.onLine
   );
+  const [unsyncedCount, setUnsyncedCount] = useState<number>(0);
+
+  const refreshQueueCount = useCallback(async () => {
+    try {
+      const counts = await countUnsyncedOutboxItems();
+      setUnsyncedCount(counts.totalUnsynced);
+    } catch {
+      // IndexedDB unavailable in restricted context
+    }
+  }, []);
 
   useEffect(() => {
+    void refreshQueueCount();
     const handleOnline = () => setOnline(true);
     const handleOffline = () => setOnline(false);
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
+    const unsub = subscribeOfflineStateChanged(() => void refreshQueueCount());
     return () => {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
+      unsub();
     };
-  }, []);
+  }, [refreshQueueCount]);
 
   return (
     <div
@@ -31,6 +49,15 @@ export function OfflineIndicator() {
     >
       {online ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
       <span>{online ? t("app.online") : t("app.offline")}</span>
+      {unsyncedCount > 0 && (
+        <span
+          title={`${unsyncedCount} report(s) stored locally awaiting server receipt`}
+          className="ml-0.5 inline-flex items-center gap-0.5 rounded-full bg-amber-900/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-950"
+        >
+          <CloudOff className="h-2.5 w-2.5" />
+          {unsyncedCount}
+        </span>
+      )}
     </div>
   );
 }

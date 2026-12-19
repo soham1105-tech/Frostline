@@ -73,6 +73,10 @@ def test_production_config_rejects_dev_secrets_and_wildcard_cors() -> None:
         JWT_SECRET_KEY=strong_secret,
         DATABASE_URL="postgresql+asyncpg://u:real_prod_pw@rds.ap-south-1.amazonaws.com:5432/frostline",
         CORS_ORIGINS="https://frostline.in",
+        FROSTLINE_MEDIA_STORAGE_BACKEND="s3",
+        FROSTLINE_MEDIA_S3_BUCKET="frostline-evidence-prod",
+        FROSTLINE_MEDIA_S3_KMS_KEY_ID="arn:aws:kms:ap-south-1:123456789012:key/prod-cmk",
+        FROSTLINE_SCHEDULER_MODE="external",
     )
     assert valid_prod.frostline_env == "production"
 

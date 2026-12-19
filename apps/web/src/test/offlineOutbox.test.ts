@@ -47,7 +47,10 @@ describe("Offline-First IndexedDB Outbox & Cache", () => {
     let items = await listOutboxItems();
     expect(items[0].status).toBe("failed");
     expect(items[0].retryCount).toBe(1);
-    expect(items[0].nextRetryAt).toBe(1000 + computeBackoffMs(1));
+    expect(items[0].nextRetryAt).toBeGreaterThanOrEqual(1000 + computeBackoffMs(1));
+    expect(items[0].nextRetryAt).toBeLessThanOrEqual(
+      1000 + Math.round(computeBackoffMs(1) * 1.25)
+    );
 
     // 2. Before backoff elapses, non-forced sync skips item
     const skipped = await syncOutbox(

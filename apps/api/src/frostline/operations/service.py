@@ -15,6 +15,9 @@ from frostline.auth.dependencies import assert_district_scope
 from frostline.core.errors import AppError
 from frostline.core.provenance import DataProvenance
 from frostline.db.models import User, UserRole
+from frostline.events.broker import operational_broker
+from frostline.events.models import EventSeverity
+from frostline.events.publisher import enqueue_domain_event
 from frostline.isolation.router import compute_district_isolation
 from frostline.operations.models import (
     ActionStatus,
@@ -225,7 +228,23 @@ async def evaluate_district_alerts(
         provenance=DataProvenance.ESTIMATED,
         payload={"created_count": created_count, "updated_count": updated_count},
     )
+    alert_evt = await enqueue_domain_event(
+        session,
+        event_type="operations.alert_evaluated",
+        district_code=district_code,
+        aggregate_type="district_alerts",
+        aggregate_id=district_code,
+        severity=EventSeverity.HIGH if created_count > 0 else EventSeverity.INFO,
+        provenance=DataProvenance.ESTIMATED,
+        actor_user_id=actor.id,
+        payload={
+            "created_count": created_count,
+            "updated_count": updated_count,
+            "candidate_count": len(candidates),
+        },
+    )
     await session.commit()
+    operational_broker.notify(district_code, alert_evt.sequence_no)
 
     active_rows = (
         await session.execute(
@@ -298,7 +317,25 @@ async def create_operational_action(
             "title": action.title,
         },
     )
+    created_evt = await enqueue_domain_event(
+        session,
+        event_type="operations.action_created",
+        district_code=action.district_code,
+        aggregate_type="operational_action",
+        aggregate_id=str(action.id),
+        severity=EventSeverity.WARNING,
+        provenance=DataProvenance.VERIFIED,
+        actor_user_id=actor.id,
+        payload={
+            "action_id": str(action.id),
+            "settlement_code": action.settlement_code,
+            "action_type": action.action_type,
+            "status": action.status,
+            "title": action.title,
+        },
+    )
     await session.commit()
+    operational_broker.notify(action.district_code, created_evt.sequence_no)
     await session.refresh(action)
     return await to_action_response(session, action)
 
@@ -411,7 +448,30 @@ async def transition_operational_action(
             "human_approval_confirmed": body.human_approval_confirmed,
         },
     )
+    trans_evt = await enqueue_domain_event(
+        session,
+        event_type="operations.action_transitioned",
+        district_code=action.district_code,
+        aggregate_type="operational_action",
+        aggregate_id=str(action.id),
+        severity=(
+            EventSeverity.HIGH
+            if target_status == ActionStatus.DISPATCHED.value
+            else EventSeverity.INFO
+        ),
+        provenance=DataProvenance.VERIFIED,
+        actor_user_id=actor.id,
+        payload={
+            "action_id": str(action.id),
+            "settlement_code": action.settlement_code,
+            "from_status": previous_status,
+            "to_status": target_status,
+            "new_version": body.expected_version + 1,
+            "human_approval_confirmed": body.human_approval_confirmed,
+        },
+    )
     await session.commit()
+    operational_broker.notify(action.district_code, trans_evt.sequence_no)
 
     refreshed = await session.get(OperationalAction, action.id)
     assert refreshed is not None

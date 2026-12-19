@@ -1,0 +1,30 @@
+# Deployable AWS Lambda container image for FROSTLINE Python 3.12 workers
+# Powers:
+#   - frostline.weather.worker.lambda_handler       (EventBridge Scheduler 30m)
+#   - frostline.workers.outbox_relay.lambda_handler (EventBridge Scheduler 1m)
+#   - frostline.workers.event_processor.lambda_handler (SQS partial batch)
+FROM public.ecr.aws/lambda/python:3.12 AS builder
+
+WORKDIR /build
+RUN pip install --no-cache-dir uv==0.6.14
+
+COPY pyproject.toml uv.lock ./
+RUN uv export --frozen --no-dev --no-hashes --no-emit-project -o requirements.txt \
+    && uv pip install --no-cache --target "${LAMBDA_TASK_ROOT}" -r requirements.txt
+
+COPY src/frostline "${LAMBDA_TASK_ROOT}/frostline"
+
+FROM public.ecr.aws/lambda/python:3.12 AS runtime
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    FROSTLINE_ENV=production \
+    FROSTLINE_RUNTIME_ROLE=worker \
+    FROSTLINE_SCHEDULER_MODE=external \
+    FROSTLINE_WEATHER_SCHEDULER_ENABLED=false \
+    FROSTLINE_CLOUDWATCH_EMF_ENABLED=true
+
+COPY --from=builder "${LAMBDA_TASK_ROOT}" "${LAMBDA_TASK_ROOT}"
+
+# Default entrypoint; each Lambda function overrides ImageConfig.Command in AWS CDK.
+CMD ["frostline.weather.worker.lambda_handler"]

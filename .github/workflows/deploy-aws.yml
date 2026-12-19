@@ -1,35 +1,136 @@
 name: Deploy FROSTLINE to AWS Mumbai (ap-south-1)
 
-# Manual production release pipeline using GitHub OIDC -> AWS IAM Role.
-# Requires paid AWS resources provisioned in ap-south-1 (ECR, App Runner, RDS PostGIS, S3, CloudFront).
+# Reproducible AWS deployment & rollback pipeline using GitHub OIDC -> Least-Privilege IAM Role.
+# Production deploys require GitHub Environment protection rule approval (`environment: production`)
+# which is enforced cryptographically by the IAM OIDC `sub` claim in FrostlineObservabilityCicdStack.
 on:
   workflow_dispatch:
     inputs:
       environment:
-        description: "Target AWS environment"
+        description: "Target AWS environment (production requires manual environment approval)"
         required: true
-        default: "production"
+        default: "staging"
         type: choice
         options:
           - staging
           - production
+      deploy_cdk:
+        description: "Run AWS CDK deploy before updating app & worker artifacts"
+        required: false
+        default: false
+        type: boolean
+      rollback_image_tag:
+        description: "Optional immutable ECR image SHA tag to roll back ECS API + Lambda workers to (skips build)"
+        required: false
+        default: ""
+        type: string
 
-permissions:
-  id-token: write
-  contents: read
+# Deny-by-default; each job explicitly requests only the minimal permissions it needs.
+permissions: {}
+
+concurrency:
+  group: deploy-aws-${{ github.event.inputs.environment }}
+  cancel-in-progress: false
 
 env:
   AWS_REGION: ap-south-1
 
 jobs:
-  deploy-api:
-    name: Build, Push ECR & Deploy API (App Runner)
+  validate-and-scan:
+    name: Validate CDK Assertions, Synth & Container Security
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: infra/aws-cdk/package-lock.json
+
+      - name: Install, test & synthesize CDK stacks
+        working-directory: infra/aws-cdk
+        run: |
+          npm ci
+          npm run typecheck
+          npm run test
+          npx cdk synth \
+            --context environment=${{ github.event.inputs.environment }} \
+            --context imageTag=${{ github.event.inputs.rollback_image_tag || github.sha }} \
+            --quiet
+
+      - name: Build & Trivy-scan API and Lambda worker images prior to AWS auth
+        if: ${{ github.event.inputs.rollback_image_tag == '' }}
+        run: |
+          docker build -t frostline-api:predeploy apps/api
+          docker build -f apps/api/Dockerfile.lambda -t frostline-workers:predeploy apps/api
+
+      - name: Trivy gate — API image (HIGH/CRITICAL, ignore unfixed)
+        if: ${{ github.event.inputs.rollback_image_tag == '' }}
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          image-ref: frostline-api:predeploy
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Trivy gate — Lambda worker image (HIGH/CRITICAL, ignore unfixed)
+        if: ${{ github.event.inputs.rollback_image_tag == '' }}
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          image-ref: frostline-workers:predeploy
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  deploy-infra:
+    name: Deploy AWS CDK Stacks (Optional, Approval-Gated)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: validate-and-scan
+    if: ${{ github.event.inputs.deploy_cdk == true }}
     environment: ${{ github.event.inputs.environment }}
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: infra/aws-cdk/package-lock.json
+      - name: Configure AWS credentials via GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Deploy CDK stacks
+        working-directory: infra/aws-cdk
+        run: |
+          npm ci
+          npx cdk deploy --all --require-approval never \
+            --context environment=${{ github.event.inputs.environment }} \
+            --context imageTag=${{ github.event.inputs.rollback_image_tag || github.sha }}
+
+  deploy-api-and-workers:
+    name: Deploy Immutable ECR Images to ECS Fargate & Worker Lambdas
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: [validate-and-scan, deploy-infra]
+    if: ${{ !failure() && !cancelled() }}
+    environment: ${{ github.event.inputs.environment }}
+    permissions:
+      id-token: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
-      - name: Configure AWS credentials via OIDC
+      - name: Configure AWS credentials via GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
@@ -39,45 +140,93 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Build and push API container image
+      - name: Build and push immutable SHA images (API + Lambda workers)
+        if: ${{ github.event.inputs.rollback_image_tag == '' }}
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          ECR_REPOSITORY: ${{ vars.ECR_API_REPOSITORY }}
+          ECR_API_REPO: ${{ vars.ECR_API_REPOSITORY }}
+          ECR_WORKER_REPO: ${{ vars.ECR_WORKER_REPOSITORY }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG -t $ECR_REGISTRY/$ECR_REPOSITORY:latest apps/api
-          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
-          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+          docker build -t "$ECR_REGISTRY/$ECR_API_REPO:$IMAGE_TAG" apps/api
+          docker push "$ECR_REGISTRY/$ECR_API_REPO:$IMAGE_TAG"
+          docker build -f apps/api/Dockerfile.lambda -t "$ECR_REGISTRY/$ECR_WORKER_REPO:$IMAGE_TAG" apps/api
+          docker push "$ECR_REGISTRY/$ECR_WORKER_REPO:$IMAGE_TAG"
 
-      - name: Trigger AWS App Runner deployment
+      - name: Register ECS task definition revision & deploy with circuit breaker
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_API_REPO: ${{ vars.ECR_API_REPOSITORY }}
+          ECS_CLUSTER: ${{ vars.ECS_CLUSTER_NAME }}
+          ECS_SERVICE: ${{ vars.ECS_SERVICE_NAME }}
+          TARGET_TAG: ${{ github.event.inputs.rollback_image_tag || github.sha }}
         run: |
-          aws apprunner start-deployment --service-arn "${{ vars.APPRUNNER_SERVICE_ARN }}"
+          TASK_DEF_ARN=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" --query 'services[0].taskDefinition' --output text)
+          aws ecs describe-task-definition --task-definition "$TASK_DEF_ARN" --query 'taskDefinition' > /tmp/task-def.json
+          NEW_IMAGE="$ECR_REGISTRY/$ECR_API_REPO:$TARGET_TAG"
+          jq --arg IMG "$NEW_IMAGE" \
+            'del(.taskDefinitionArn,.revision,.status,.requiresAttributes,.compatibilities,.registeredAt,.registeredBy) | .containerDefinitions[0].image = $IMG' \
+            /tmp/task-def.json > /tmp/new-task-def.json
+          NEW_TD_ARN=$(aws ecs register-task-definition --cli-input-json file:///tmp/new-task-def.json --query 'taskDefinition.taskDefinitionArn' --output text)
+          aws ecs update-service --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" --task-definition "$NEW_TD_ARN"
+          aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE"
+
+      - name: Update all 3 Lambda worker functions to pinned immutable worker image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_WORKER_REPO: ${{ vars.ECR_WORKER_REPOSITORY }}
+          TARGET_TAG: ${{ github.event.inputs.rollback_image_tag || github.sha }}
+          ENV_NAME: ${{ github.event.inputs.environment }}
+        run: |
+          WORKER_IMAGE="$ECR_REGISTRY/$ECR_WORKER_REPO:$TARGET_TAG"
+          for FN in "frostline-weather-worker-$ENV_NAME" "frostline-outbox-relay-$ENV_NAME" "frostline-event-processor-$ENV_NAME"; do
+            aws lambda update-function-code --function-name "$FN" --image-uri "$WORKER_IMAGE"
+            aws lambda wait function-updated-v2 --function-name "$FN"
+          done
+
+      - name: Post-deploy readiness smoke check (/api/v1/ready)
+        if: ${{ vars.API_HEALTHCHECK_URL != '' }}
+        run: |
+          for i in 1 2 3 4 5; do
+            CODE=$(curl -s -o /tmp/ready.json -w "%{http_code}" "${{ vars.API_HEALTHCHECK_URL }}/api/v1/ready")
+            echo "Attempt $i -> HTTP $CODE"
+            cat /tmp/ready.json
+            if [ "$CODE" = "200" ]; then exit 0; fi
+            sleep 10
+          done
+          echo "Readiness smoke check failed after 5 attempts."
+          exit 1
 
   deploy-web:
     name: Build PWA & Sync to S3 + CloudFront
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: deploy-api-and-workers
+    if: ${{ github.event.inputs.rollback_image_tag == '' }}
     environment: ${{ github.event.inputs.environment }}
-    needs: deploy-api
+    permissions:
+      id-token: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: "npm"
           cache-dependency-path: apps/web/package-lock.json
 
-      - name: Install and build production PWA
+      - name: Install, verify and build production PWA
         working-directory: apps/web
         env:
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
         run: |
           npm ci
           npm run typecheck
+          npm run lint
           npm run test
           npm run build
 
-      - name: Configure AWS credentials via OIDC
+      - name: Configure AWS credentials via GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}

@@ -27,9 +27,11 @@ def build_road_graph(
     passes: Iterable[MountainPass],
     road_segments: Iterable[RoadSegment],
     exclude_passes: set[str] | None = None,
+    exclude_segments: set[str] | None = None,
 ) -> tuple[nx.Graph, list[str], list[str]]:
     """Construct an undirected passability-filtered NetworkX road graph."""
     excluded = set(exclude_passes or set())
+    excluded_segs = set(exclude_segments or set())
     closed_passes: list[str] = []
     closed_segments: list[str] = []
 
@@ -62,6 +64,7 @@ def build_road_graph(
     for seg in road_segments:
         seg_closed = (
             seg.operational_status == OperationalStatus.CLOSED.value
+            or seg.code in excluded_segs
             or (seg.pass_code is not None and seg.pass_code in closed_pass_set)
             or seg.from_node_code in closed_pass_set
             or seg.to_node_code in closed_pass_set
@@ -79,6 +82,10 @@ def build_road_graph(
             seg.from_node_code,
             seg.to_node_code,
             segment_code=seg.code,
+            segment_name=getattr(seg, "name", seg.code),
+            highway_ref=getattr(seg, "highway_ref", ""),
+            pass_code=seg.pass_code,
+            max_elevation_m=int(getattr(seg, "max_elevation_m", 3000)),
             length_km=float(seg.length_km),
             weight=float(seg.length_km) * penalty,
             operational_status=seg.operational_status,

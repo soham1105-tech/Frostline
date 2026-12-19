@@ -16,6 +16,9 @@ from frostline.core.errors import AppError
 from frostline.core.provenance import DataProvenance
 from frostline.db.models import District, Region, User, UserRole
 from frostline.db.session import get_db_session
+from frostline.events.broker import operational_broker
+from frostline.events.models import EventSeverity
+from frostline.events.publisher import enqueue_domain_event
 from frostline.geospatial.dem import DemGridResponse, get_district_dem_grid
 from frostline.geospatial.graph import analyze_district_connectivity
 from frostline.geospatial.models import (
@@ -25,6 +28,7 @@ from frostline.geospatial.models import (
     Settlement,
     SupplyDepot,
 )
+from frostline.geospatial.offline_pack import build_district_offline_pack
 from frostline.geospatial.schemas import (
     DistrictSummaryResponse,
     ListResponse,
@@ -220,7 +224,31 @@ async def update_pass_status(
             "source": body.status_source,
         },
     )
+    pass_evt = await enqueue_domain_event(
+        session,
+        event_type="pass.status_changed",
+        district_code=mp.district_code,
+        aggregate_type="mountain_pass",
+        aggregate_id=mp.code,
+        severity=(
+            EventSeverity.CRITICAL
+            if mp.operational_status == OperationalStatus.CLOSED.value
+            else EventSeverity.WARNING
+            if mp.operational_status == OperationalStatus.RESTRICTED.value
+            else EventSeverity.INFO
+        ),
+        provenance=body.status_provenance,
+        actor_user_id=actor.id,
+        payload={
+            "pass_code": mp.code,
+            "pass_name": mp.name,
+            "previous_status": previous_status,
+            "new_status": mp.operational_status,
+            "source": body.status_source,
+        },
+    )
     await session.commit()
+    operational_broker.notify(mp.district_code, pass_evt.sequence_no)
     await session.refresh(mp)
     return _to_pass(mp)
 
@@ -281,7 +309,31 @@ async def update_road_status(
             "source": body.status_source,
         },
     )
+    road_evt = await enqueue_domain_event(
+        session,
+        event_type="road.status_changed",
+        district_code=seg.district_code,
+        aggregate_type="road_segment",
+        aggregate_id=seg.code,
+        severity=(
+            EventSeverity.HIGH
+            if seg.operational_status == OperationalStatus.CLOSED.value
+            else EventSeverity.WARNING
+            if seg.operational_status == OperationalStatus.RESTRICTED.value
+            else EventSeverity.INFO
+        ),
+        provenance=body.status_provenance,
+        actor_user_id=actor.id,
+        payload={
+            "segment_code": seg.code,
+            "segment_name": seg.name,
+            "previous_status": previous_status,
+            "new_status": seg.operational_status,
+            "source": body.status_source,
+        },
+    )
     await session.commit()
+    operational_broker.notify(seg.district_code, road_evt.sequence_no)
     await session.refresh(seg)
     return _to_road(seg)
 
@@ -514,6 +566,16 @@ async def get_district_network_geojson(
         },
         "features": features,
     }
+
+
+@router.get("/districts/{district_code}/offline-pack")
+async def get_district_offline_pack(
+    district_code: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Downloadable district resilience bundle (geography, routes, contacts, weather, tiles)."""
+    district = await _ensure_district_exists(session, district_code)
+    return await build_district_offline_pack(session, district=district)
 
 
 @router.get("/districts/{district_code}/connectivity", response_model=RoadConnectivityResponse)

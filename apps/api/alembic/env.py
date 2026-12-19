@@ -13,6 +13,7 @@ from frostline.core.config import get_settings
 from frostline.db import models as _models  # noqa: F401
 from frostline.db.base import Base
 from frostline.digital_twin import models as _twin_models  # noqa: F401
+from frostline.events import models as _events_models  # noqa: F401
 from frostline.geospatial import models as _geo_models  # noqa: F401
 from frostline.isolation import models as _iso_models  # noqa: F401
 from frostline.operations import models as _ops_models  # noqa: F401
