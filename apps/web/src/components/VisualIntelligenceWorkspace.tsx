@@ -80,8 +80,13 @@ function friendlyVerifyLabel(st: string): string {
 }
 
 function cleanStoredAiReason(reason: string | null | undefined): string {
-  if (!reason || /AWS Bedrock|ONNX|credentials/i.test(reason)) {
-    return "Automatic photo check is turned off. Please inspect the photo directly.";
+  if (
+    !reason ||
+    /AWS Bedrock|ONNX|credentials|Vision inference failed|Exception|Error|Throttling|AccessDenied/i.test(
+      reason
+    )
+  ) {
+    return "Automatic photo check was unavailable. Please review the photo directly.";
   }
   return reason;
 }
