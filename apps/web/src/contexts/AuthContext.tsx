@@ -29,6 +29,7 @@ interface AuthContextValue {
     full_name: string;
     password: string;
     district_code: string;
+    role?: "citizen" | "field_responder" | "commander";
   }) => Promise<void>;
   rotateSession: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -90,6 +91,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       full_name: string;
       password: string;
       district_code: string;
+      role?: "citizen" | "field_responder" | "commander";
     }) => {
       const resp = await registerRequest(payload);
       applySession(toSessionState(resp));

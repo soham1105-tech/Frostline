@@ -44,6 +44,7 @@ _CITIZEN_SAFE_EVENT_TYPES = frozenset(
         "operations.alert_evaluated",
         "emergency.report_verified",
         "emergency.report_submitted",
+        "community.message_sent",
     }
 )
 
@@ -71,6 +72,8 @@ def _to_citizen_safe_payload(row: DomainOutboxEvent) -> dict:
         summary = "A local report was checked by a field officer"
     elif row.event_type == "emergency.report_submitted":
         summary = "New local report received"
+    elif row.event_type == "community.message_sent":
+        summary = "New message in your area"
 
     return {
         "sequence_no": row.sequence_no,

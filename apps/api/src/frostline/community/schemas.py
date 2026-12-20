@@ -77,3 +77,31 @@ class CitizenWarningsResponse(BaseModel):
     district_code: str
     generated_at: datetime
     items: list[CitizenWarningItem]
+
+
+class DistrictCitizenSummary(BaseModel):
+    id: uuid.UUID
+    full_name: str
+    email: str
+    district_code: str | None
+    last_settlement_code: str | None = None
+    reports_count: int = 0
+
+
+class AreaMessageCreateRequest(BaseModel):
+    district_code: str = Field(default="IN-HP-LS", min_length=2, max_length=32)
+    settlement_code: str | None = Field(default=None, max_length=40)
+    recipient_user_id: uuid.UUID | None = None
+    message_text: str = Field(..., min_length=1, max_length=1000)
+
+
+class AreaMessageResponse(BaseModel):
+    id: uuid.UUID
+    district_code: str
+    settlement_code: str | None
+    sender_user_id: uuid.UUID
+    sender_name: str
+    sender_role: str
+    recipient_user_id: uuid.UUID | None
+    message_text: str
+    created_at: datetime

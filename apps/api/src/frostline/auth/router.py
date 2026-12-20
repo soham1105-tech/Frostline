@@ -61,6 +61,7 @@ async def register(
         full_name=body.full_name,
         password=body.password,
         district_code=body.district_code,
+        requested_role=body.role,
     )
 
 

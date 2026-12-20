@@ -70,6 +70,14 @@ async def _issue_token_pair(
     return response, refresh_row
 
 
+_SELF_SIGNUP_ROLES: dict[str, UserRole] = {
+    "citizen": UserRole.CITIZEN,
+    "field_responder": UserRole.FIELD_RESPONDER,
+    "responder": UserRole.FIELD_RESPONDER,
+    "commander": UserRole.COMMANDER,
+}
+
+
 async def register_user(
     session: AsyncSession,
     *,
@@ -77,6 +85,7 @@ async def register_user(
     full_name: str,
     password: str,
     district_code: str | None,
+    requested_role: str | None = None,
 ) -> AuthTokenResponse:
     normalized_email = email.strip().lower()
     existing = (
@@ -98,11 +107,15 @@ async def register_user(
             status_code=status.HTTP_400_BAD_REQUEST,
         )
 
+    # Admin self-elevation is strictly forbidden; unknown values default to citizen.
+    norm_role = (requested_role or "citizen").strip().lower()
+    assigned_role = _SELF_SIGNUP_ROLES.get(norm_role, UserRole.CITIZEN)
+
     user = User(
         email=normalized_email,
         full_name=full_name.strip(),
         password_hash=hash_password(password),
-        role=UserRole.CITIZEN.value,
+        role=assigned_role.value,
         district_code=district.code,
         is_active=True,
     )
@@ -119,7 +132,11 @@ async def register_user(
         resource_id=str(user.id),
         district_code=user.district_code,
         provenance=DataProvenance.VERIFIED,
-        payload={"email": user.email, "assigned_role": UserRole.CITIZEN.value},
+        payload={
+            "email": user.email,
+            "requested_role": norm_role,
+            "assigned_role": assigned_role.value,
+        },
     )
     await session.commit()
     await session.refresh(user)

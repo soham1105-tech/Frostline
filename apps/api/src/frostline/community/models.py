@@ -144,3 +144,29 @@ class ReportValidation(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
+
+
+class CommunityMessage(Base):
+    """Two-way district/area messaging between officers (commander/responder) and citizens."""
+
+    __tablename__ = "community_messages"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    district_code: Mapped[str] = mapped_column(
+        String(32), ForeignKey("districts.code", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    settlement_code: Mapped[str | None] = mapped_column(
+        String(40), ForeignKey("settlements.code", ondelete="SET NULL"), nullable=True, index=True
+    )
+    sender_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    sender_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    sender_role: Mapped[str] = mapped_column(String(32), nullable=False)
+    recipient_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    message_text: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC), index=True
+    )

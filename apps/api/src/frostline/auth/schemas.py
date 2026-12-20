@@ -17,6 +17,7 @@ class RegisterRequest(BaseModel):
     full_name: str = Field(min_length=2, max_length=160)
     password: str = Field(min_length=10, max_length=128)
     district_code: str | None = Field(default="IN-HP-LS", max_length=32)
+    role: str | None = Field(default=None, max_length=32)
 
 
 class LoginRequest(BaseModel):

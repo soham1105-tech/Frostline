@@ -21,6 +21,7 @@ import {
   VolumeX,
   Wrench,
 } from "lucide-react";
+import { AreaMessagesPanel } from "@/components/AreaMessagesPanel";
 import { CitizenVisualSnapPanel } from "@/components/CitizenVisualSnapPanel";
 import { HimalayanMap } from "@/components/HimalayanMap";
 import { OfflinePackPanel } from "@/components/OfflinePackPanel";
@@ -938,6 +939,17 @@ export function CitizenWorkspace({
             </div>
           )}
         </section>
+      )}
+
+      {activeTab === "myReports" && (
+        <AreaMessagesPanel
+          accessToken={accessToken}
+          districtCode={districtCode}
+          currentUserId={userId}
+          mode="citizen"
+          villages={settlements.map((s) => ({ code: s.code, name: s.name }))}
+          liveTick={liveTick}
+        />
       )}
     </div>
   );

@@ -7,6 +7,7 @@ import {
   RefreshCw,
   Route,
 } from "lucide-react";
+import { AreaMessagesPanel } from "@/components/AreaMessagesPanel";
 import { PrimaryButton, SecondaryButton } from "@/components/ui/Primitives";
 import {
   ApiClientError,
@@ -23,26 +24,31 @@ import {
 
 interface ResponderWorkspaceProps {
   accessToken: string;
+  currentUserId: string;
   districtCode: string;
   passes: MountainPassItem[];
   isolation: IsolationItem[];
   actions: OperationalActionItem[];
   reports: CommunityReportItem[];
+  liveTick?: number;
   onRefreshAll: () => Promise<void>;
 }
 
 /** Dedicated high-contrast, gloved-hand Field Responder interface for outdoor mountain work. */
 export function ResponderWorkspace({
   accessToken,
+  currentUserId,
   districtCode,
   passes,
   isolation,
   actions,
   reports,
+  liveTick = 0,
   onRefreshAll,
 }: ResponderWorkspaceProps) {
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [contactCitizenId, setContactCitizenId] = useState<string | null>(null);
 
   // Quick field stock update state
   const [stockSettlement, setStockSettlement] = useState("LS-LOSAR");
@@ -303,6 +309,18 @@ export function ResponderWorkspace({
                       Not Found
                     </SecondaryButton>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContactCitizenId(rep.reporter_user_id);
+                      document
+                        .getElementById("area-messages-panel")
+                        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                    }}
+                    className="mt-2 inline-flex min-h-[36px] items-center rounded-lg border border-canvas-border bg-white px-3 text-xs font-semibold text-sepal-ink hover:bg-sepal-soft"
+                  >
+                    Message Citizen
+                  </button>
                 </div>
               ))}
             </div>
@@ -368,6 +386,17 @@ export function ResponderWorkspace({
           </form>
         </section>
       </div>
+
+      {/* 4. Contact Citizens in Your Area */}
+      <AreaMessagesPanel
+        accessToken={accessToken}
+        districtCode={districtCode}
+        currentUserId={currentUserId}
+        mode="officer"
+        villages={isolation.map((i) => ({ code: i.settlement_code, name: i.settlement_name }))}
+        liveTick={liveTick}
+        preselectedCitizenId={contactCitizenId}
+      />
     </div>
   );
 }

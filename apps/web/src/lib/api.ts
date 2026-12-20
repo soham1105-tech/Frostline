@@ -410,11 +410,73 @@ export async function registerRequest(payload: {
   full_name: string;
   password: string;
   district_code: string;
+  role?: "citizen" | "field_responder" | "commander";
 }): Promise<AuthTokenResponse> {
   return parseResponse(
     await fetch(`${API_BASE_URL}/auth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })
+  );
+}
+
+export interface DistrictCitizenSummary {
+  id: string;
+  full_name: string;
+  email: string;
+  district_code: string | null;
+  last_settlement_code: string | null;
+  reports_count: number;
+}
+
+export interface AreaMessageItem {
+  id: string;
+  district_code: string;
+  settlement_code: string | null;
+  sender_user_id: string;
+  sender_name: string;
+  sender_role: string;
+  recipient_user_id: string | null;
+  message_text: string;
+  created_at: string;
+}
+
+export async function fetchDistrictCitizens(
+  accessToken: string,
+  districtCode: string
+): Promise<DistrictCitizenSummary[]> {
+  return parseResponse(
+    await fetch(`${API_BASE_URL}/community/districts/${districtCode}/citizens`, {
+      headers: authHeaders(accessToken),
+    })
+  );
+}
+
+export async function listAreaMessages(
+  accessToken: string,
+  districtCode: string
+): Promise<AreaMessageItem[]> {
+  return parseResponse(
+    await fetch(`${API_BASE_URL}/community/districts/${districtCode}/messages`, {
+      headers: authHeaders(accessToken),
+    })
+  );
+}
+
+export async function sendAreaMessage(
+  accessToken: string,
+  payload: {
+    district_code: string;
+    settlement_code?: string | null;
+    recipient_user_id?: string | null;
+    message_text: string;
+  }
+): Promise<AreaMessageItem> {
+  return parseResponse(
+    await fetch(`${API_BASE_URL}/community/messages`, {
+      method: "POST",
+      headers: authHeaders(accessToken, { "Content-Type": "application/json" }),
       body: JSON.stringify(payload),
     })
   );

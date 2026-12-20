@@ -69,6 +69,9 @@ export function FrostlineApp() {
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
+  const [signupRole, setSignupRole] = useState<"citizen" | "field_responder" | "commander">(
+    "citizen"
+  );
   const [authError, setAuthError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -168,7 +171,9 @@ export function FrostlineApp() {
                     ? "New photo report received"
                     : evt.event_type.startsWith("emergency.report")
                       ? "Report status updated"
-                      : "Live district update received";
+                      : evt.event_type === "community.message_sent"
+                        ? "New message in your area"
+                        : "Live district update received";
         setLiveNotice(summary);
         if (liveNoticeTimerRef.current) clearTimeout(liveNoticeTimerRef.current);
         liveNoticeTimerRef.current = setTimeout(() => setLiveNotice(null), 5000);
@@ -225,9 +230,13 @@ export function FrostlineApp() {
           full_name: fullName,
           password,
           district_code: "IN-HP-LS",
+          role: signupRole,
         });
       }
       setPassword("");
+      setCitizenTab("warnings");
+      setResponderTab("field");
+      setCommandTab("map");
     } catch (err) {
       setAuthError(
         err instanceof ApiClientError
@@ -534,23 +543,49 @@ export function FrostlineApp() {
 
                 <form onSubmit={handleAuthSubmit} className="mt-5 space-y-4">
                   {mode === "register" && (
-                    <div>
-                      <label
-                        htmlFor="fullName"
-                        className="block text-xs font-semibold text-ink-secondary"
-                      >
-                        Full Name
-                      </label>
-                      <input
-                        id="fullName"
-                        type="text"
-                        required
-                        minLength={2}
-                        value={fullName}
-                        onChange={(e) => setFullName(e.target.value)}
-                        className="mt-1.5 min-h-[46px] w-full rounded-xl border border-canvas-border bg-white px-3.5 text-sm text-ink-primary"
-                      />
-                    </div>
+                    <>
+                      <div>
+                        <label
+                          htmlFor="fullName"
+                          className="block text-xs font-semibold text-ink-secondary"
+                        >
+                          Full Name
+                        </label>
+                        <input
+                          id="fullName"
+                          type="text"
+                          required
+                          minLength={2}
+                          value={fullName}
+                          onChange={(e) => setFullName(e.target.value)}
+                          className="mt-1.5 min-h-[46px] w-full rounded-xl border border-canvas-border bg-white px-3.5 text-sm text-ink-primary"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="signupRole"
+                          className="block text-xs font-semibold text-ink-secondary"
+                        >
+                          Account Type
+                        </label>
+                        <select
+                          id="signupRole"
+                          name="role"
+                          value={signupRole}
+                          onChange={(e) =>
+                            setSignupRole(
+                              e.target.value as "citizen" | "field_responder" | "commander"
+                            )
+                          }
+                          className="mt-1.5 min-h-[46px] w-full rounded-xl border border-canvas-border bg-white px-3.5 text-sm text-ink-primary"
+                        >
+                          <option value="citizen">Citizen (Local Resident)</option>
+                          <option value="field_responder">Responder (Field Officer)</option>
+                          <option value="commander">Commander (District Officer)</option>
+                        </select>
+                      </div>
+                    </>
                   )}
 
                   <div>
@@ -618,11 +653,13 @@ export function FrostlineApp() {
           responderTab === "field" ? (
             <ResponderWorkspace
               accessToken={session.accessToken}
+              currentUserId={session.user.id}
               districtCode={districtCode}
               passes={passes}
               isolation={isolation}
               actions={actions}
               reports={reports}
+              liveTick={liveTick}
               onRefreshAll={refreshCommandData}
             />
           ) : responderTab === "visual" ? (
@@ -675,6 +712,7 @@ export function FrostlineApp() {
             {commandTab === "operations" && (
               <OperationsAndResourcesWorkspace
                 accessToken={session.accessToken}
+                currentUserId={session.user.id}
                 role={session.user.role}
                 districtCode={districtCode}
                 section="operations"
@@ -687,6 +725,7 @@ export function FrostlineApp() {
                 alerts={alerts}
                 actions={actions}
                 reports={reports}
+                liveTick={liveTick}
                 onRefreshAll={refreshCommandData}
               />
             )}

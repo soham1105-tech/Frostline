@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import App from "@/App";
 
@@ -50,6 +50,14 @@ describe("FROSTLINE Command Foundation Shell", () => {
     expect((await screen.findAllByText(/Lahaul-Spiti/i)).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole("combobox", { name: /language/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /sign in/i })).toBeInTheDocument();
+
+    // Switching to Create Account reveals the Account Type dropdown (Citizen / Responder / Commander)
+    fireEvent.click(screen.getByRole("button", { name: /create account/i }));
+    const roleSelect = screen.getByRole("combobox", { name: /account type/i });
+    expect(roleSelect).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Citizen/i })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Responder/i })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Commander/i })).toBeInTheDocument();
 
     vi.unstubAllGlobals();
   });

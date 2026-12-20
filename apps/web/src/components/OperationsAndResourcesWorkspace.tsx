@@ -10,6 +10,7 @@ import {
   Sparkles,
   Truck,
 } from "lucide-react";
+import { AreaMessagesPanel } from "@/components/AreaMessagesPanel";
 import { ProvenanceBadge } from "@/components/ProvenanceBadge";
 import {
   EmptyInstrumentState,
@@ -45,6 +46,7 @@ import {
 
 interface OperationsWorkspaceProps {
   accessToken: string;
+  currentUserId: string;
   role: UserRole;
   districtCode: string;
   section: "operations" | "resources";
@@ -57,6 +59,7 @@ interface OperationsWorkspaceProps {
   alerts: OperationalAlertItem[];
   actions: OperationalActionItem[];
   reports: CommunityReportItem[];
+  liveTick?: number;
   onRefreshAll: () => Promise<void>;
 }
 
@@ -134,6 +137,7 @@ function cleanHumanBrief(raw: string): string {
 
 export function OperationsAndResourcesWorkspace({
   accessToken,
+  currentUserId,
   role,
   districtCode,
   section,
@@ -146,11 +150,13 @@ export function OperationsAndResourcesWorkspace({
   alerts,
   actions,
   reports,
+  liveTick = 0,
   onRefreshAll,
 }: OperationsWorkspaceProps) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [contactCitizenId, setContactCitizenId] = useState<string | null>(null);
 
   const [actionSettlement, setActionSettlement] = useState("LS-LOSAR");
   const [actionTitle, setActionTitle] = useState("");
@@ -645,49 +651,74 @@ export function OperationsAndResourcesWorkspace({
                         · {new Date(rep.created_at).toLocaleDateString()}
                       </p>
                     </div>
-                    {rep.verification_status !== "responder_verified" &&
-                      rep.verification_status !== "rejected" && (
-                        <div className="flex gap-2">
-                          <PrimaryButton
-                            type="button"
-                            disabled={busy}
-                            onClick={() =>
-                              void runTask("Verified community report.", async () => {
-                                await verifyCommunityReport(accessToken, rep.id, {
-                                  verification_status: "responder_verified",
-                                  expected_version: rep.version,
-                                  notes: `Verified by ${role} in Command Centre.`,
-                                });
-                              })
-                            }
-                            className="min-h-[40px] px-3.5 text-xs"
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            Verify
-                          </PrimaryButton>
-                          <SecondaryButton
-                            type="button"
-                            disabled={busy}
-                            onClick={() =>
-                              void runTask("Rejected community report.", async () => {
-                                await verifyCommunityReport(accessToken, rep.id, {
-                                  verification_status: "rejected",
-                                  expected_version: rep.version,
-                                  notes: "Unable to corroborate on field check.",
-                                });
-                              })
-                            }
-                            className="min-h-[40px] px-3.5 text-xs"
-                          >
-                            Reject
-                          </SecondaryButton>
-                        </div>
-                      )}
+                    <div className="flex flex-wrap gap-2">
+                      <SecondaryButton
+                        type="button"
+                        onClick={() => {
+                          setContactCitizenId(rep.reporter_user_id);
+                          document
+                            .getElementById("area-messages-panel")
+                            ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                        }}
+                        className="min-h-[40px] px-3 text-xs"
+                      >
+                        Message
+                      </SecondaryButton>
+                      {rep.verification_status !== "responder_verified" &&
+                        rep.verification_status !== "rejected" && (
+                          <>
+                            <PrimaryButton
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                void runTask("Verified community report.", async () => {
+                                  await verifyCommunityReport(accessToken, rep.id, {
+                                    verification_status: "responder_verified",
+                                    expected_version: rep.version,
+                                    notes: `Verified by ${role} in Command Centre.`,
+                                  });
+                                })
+                              }
+                              className="min-h-[40px] px-3.5 text-xs"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Verify
+                            </PrimaryButton>
+                            <SecondaryButton
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                void runTask("Rejected community report.", async () => {
+                                  await verifyCommunityReport(accessToken, rep.id, {
+                                    verification_status: "rejected",
+                                    expected_version: rep.version,
+                                    notes: "Unable to corroborate on field check.",
+                                  });
+                                })
+                              }
+                              className="min-h-[40px] px-3.5 text-xs"
+                            >
+                              Reject
+                            </SecondaryButton>
+                          </>
+                        )}
+                    </div>
                   </div>
                 ))
               )}
             </div>
           </section>
+
+          {/* Contact Citizens in Your Area */}
+          <AreaMessagesPanel
+            accessToken={accessToken}
+            districtCode={districtCode}
+            currentUserId={currentUserId}
+            mode="officer"
+            villages={isolation.map((i) => ({ code: i.settlement_code, name: i.settlement_name }))}
+            liveTick={liveTick}
+            preselectedCitizenId={contactCitizenId}
+          />
 
           {/* Live Backup & Alert Sync Status */}
           {isCommanderOrAdmin && awsPipeline && (

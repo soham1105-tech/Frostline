@@ -6,13 +6,14 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
-from sqlalchemy import desc, select, text, update
+from sqlalchemy import desc, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from frostline.audit.service import append_audit_record
 from frostline.auth.dependencies import assert_district_scope, get_current_user, require_roles
 from frostline.community.models import (
+    CommunityMessage,
     CommunityReport,
     ReportCategory,
     ReportSeverity,
@@ -20,10 +21,13 @@ from frostline.community.models import (
     VerificationStatus,
 )
 from frostline.community.schemas import (
+    AreaMessageCreateRequest,
+    AreaMessageResponse,
     CitizenWarningItem,
     CitizenWarningsResponse,
     CommunityReportCreateRequest,
     CommunityReportResponse,
+    DistrictCitizenSummary,
     ReportValidationRequest,
     ReportVerifyRequest,
 )
@@ -499,3 +503,246 @@ async def get_citizen_warnings(
         generated_at=now,
         items=items,
     )
+
+
+def _to_message_response(m: CommunityMessage) -> AreaMessageResponse:
+    return AreaMessageResponse(
+        id=m.id,
+        district_code=m.district_code,
+        settlement_code=m.settlement_code,
+        sender_user_id=m.sender_user_id,
+        sender_name=m.sender_name,
+        sender_role=m.sender_role,
+        recipient_user_id=m.recipient_user_id,
+        message_text=m.message_text,
+        created_at=m.created_at,
+    )
+
+
+@router.get(
+    "/districts/{district_code}/citizens",
+    response_model=list[DistrictCitizenSummary],
+)
+async def list_district_citizens(
+    district_code: str,
+    actor: User = Depends(
+        require_roles(UserRole.FIELD_RESPONDER, UserRole.COMMANDER, UserRole.ADMIN)
+    ),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[DistrictCitizenSummary]:
+    """List citizens registered in this district so officers can reach out directly."""
+    assert_district_scope(actor, district_code)
+    citizens = (
+        await session.execute(
+            select(User)
+            .where(User.district_code == district_code)
+            .where(User.role == UserRole.CITIZEN.value)
+            .where(User.is_active.is_(True))
+            .order_by(User.full_name.asc())
+        )
+    ).scalars().all()
+    if not citizens:
+        return []
+
+    rep_stats = (
+        await session.execute(
+            select(
+                CommunityReport.reporter_user_id,
+                func.count(CommunityReport.id),
+            )
+            .where(CommunityReport.district_code == district_code)
+            .group_by(CommunityReport.reporter_user_id)
+        )
+    ).all()
+    count_map = {uid: int(cnt) for uid, cnt in rep_stats}
+
+    latest_reps = (
+        await session.execute(
+            select(CommunityReport.reporter_user_id, CommunityReport.settlement_code)
+            .where(CommunityReport.district_code == district_code)
+            .order_by(desc(CommunityReport.created_at))
+        )
+    ).all()
+    last_village: dict[uuid.UUID, str | None] = {}
+    for uid, s_code in latest_reps:
+        if uid not in last_village and s_code:
+            last_village[uid] = s_code
+
+    return [
+        DistrictCitizenSummary(
+            id=c.id,
+            full_name=c.full_name,
+            email=c.email,
+            district_code=c.district_code,
+            last_settlement_code=last_village.get(c.id),
+            reports_count=count_map.get(c.id, 0),
+        )
+        for c in citizens
+    ]
+
+
+@router.get(
+    "/districts/{district_code}/messages",
+    response_model=list[AreaMessageResponse],
+)
+async def list_area_messages(
+    district_code: str,
+    settlement_code: str | None = Query(default=None),
+    citizen_user_id: uuid.UUID | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=200),
+    actor: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[AreaMessageResponse]:
+    """List district/area messages scoped strictly by role and user ownership."""
+    assert_district_scope(actor, district_code)
+    stmt = select(CommunityMessage).where(CommunityMessage.district_code == district_code)
+    if settlement_code:
+        stmt = stmt.where(
+            or_(
+                CommunityMessage.settlement_code == settlement_code,
+                CommunityMessage.settlement_code.is_(None),
+            )
+        )
+
+    if actor.role_enum == UserRole.CITIZEN:
+        # Citizens see officer broadcasts + direct messages to them + their own sent messages.
+        # One citizen's message to officers is never leaked to other citizens.
+        stmt = stmt.where(
+            or_(
+                (
+                    CommunityMessage.recipient_user_id.is_(None)
+                    & (CommunityMessage.sender_role != UserRole.CITIZEN.value)
+                ),
+                CommunityMessage.recipient_user_id == actor.id,
+                CommunityMessage.sender_user_id == actor.id,
+            )
+        )
+    elif citizen_user_id is not None:
+        stmt = stmt.where(
+            or_(
+                CommunityMessage.recipient_user_id == citizen_user_id,
+                CommunityMessage.sender_user_id == citizen_user_id,
+            )
+        )
+
+    rows = (
+        await session.execute(stmt.order_by(desc(CommunityMessage.created_at)).limit(limit))
+    ).scalars().all()
+    return [_to_message_response(r) for r in reversed(rows)]
+
+
+@router.post(
+    "/messages",
+    response_model=AreaMessageResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def send_area_message(
+    request: Request,
+    body: AreaMessageCreateRequest,
+    actor: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> AreaMessageResponse:
+    """Send a district/village broadcast or direct message between officers and citizens."""
+    settings = get_settings()
+    enforce_rate_limit(
+        request,
+        scope="community_message",
+        limit=settings.community_rate_limit_per_minute,
+        window_seconds=60,
+        subject=str(actor.id),
+    )
+    district = await session.get(District, body.district_code)
+    if district is None:
+        raise AppError(
+            code="district_not_found",
+            message=f"District '{body.district_code}' not found.",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+    assert_district_scope(actor, district.code)
+
+    text_clean = body.message_text.strip()
+    if not text_clean:
+        raise AppError(
+            code="empty_message",
+            message="Please type a message before sending.",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        )
+
+    recipient_id: uuid.UUID | None = body.recipient_user_id
+    if actor.role_enum == UserRole.CITIZEN:
+        # Citizens message district officers only (no arbitrary direct messaging others).
+        recipient_id = None
+    elif recipient_id is not None:
+        target = await session.get(User, recipient_id)
+        if target is None or target.district_code != district.code:
+            raise AppError(
+                code="recipient_not_found",
+                message="Selected citizen was not found in this district.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+    if body.settlement_code:
+        settlement = await session.get(Settlement, body.settlement_code)
+        if settlement is None or settlement.district_code != district.code:
+            raise AppError(
+                code="settlement_not_found",
+                message=f"Village '{body.settlement_code}' not found in '{district.code}'.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+    now = datetime.now(UTC)
+    msg = CommunityMessage(
+        id=uuid.uuid4(),
+        district_code=district.code,
+        settlement_code=body.settlement_code,
+        sender_user_id=actor.id,
+        sender_name=actor.full_name,
+        sender_role=actor.role_enum.value,
+        recipient_user_id=recipient_id,
+        message_text=text_clean,
+        created_at=now,
+    )
+    session.add(msg)
+    await session.flush()
+
+    evt = await enqueue_domain_event(
+        session,
+        event_type="community.message_sent",
+        district_code=district.code,
+        aggregate_type="community_message",
+        aggregate_id=str(msg.id),
+        severity=EventSeverity.INFO,
+        provenance=(
+            DataProvenance.VERIFIED
+            if actor.role_enum != UserRole.CITIZEN
+            else DataProvenance.ESTIMATED
+        ),
+        payload={
+            "message_id": str(msg.id),
+            "sender_role": msg.sender_role,
+            "settlement_code": msg.settlement_code,
+            "is_direct": recipient_id is not None,
+        },
+    )
+    await append_audit_record(
+        session,
+        actor_user_id=actor.id,
+        actor_role=actor.role_enum.value,
+        action="community.message_sent",
+        resource_type="community_message",
+        resource_id=str(msg.id),
+        district_code=district.code,
+        provenance=(
+            DataProvenance.VERIFIED
+            if actor.role_enum != UserRole.CITIZEN
+            else DataProvenance.ESTIMATED
+        ),
+        payload={
+            "settlement_code": msg.settlement_code,
+            "recipient_user_id": str(recipient_id) if recipient_id else None,
+        },
+    )
+    await session.commit()
+    operational_broker.notify(district.code, evt.sequence_no)
+    await session.refresh(msg)
+    return _to_message_response(msg)
