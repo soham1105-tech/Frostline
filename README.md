@@ -15,6 +15,32 @@
 
 ---
 
+## Live Deployment (AWS Mumbai · `ap-south-1`)
+
+| Resource | Live Endpoint / Identifier | Status |
+|---|---|---|
+| **Web App (AWS Amplify)** | **https://main.d1na9jv602rjjv.amplifyapp.com** | Live (`200 OK`, HTTPS PWA) |
+| **API Gateway / Edge (Amazon CloudFront)** | **https://d2c7dyx2vccw15.cloudfront.net/api/v1/health** | Live (`status: ready`) |
+| **Backend & DB (EC2 + IAM Role + PostGIS 3.4)** | `i-02a15ef5b5e2c5883` (`ap-south-1`, zero static AWS keys) | Live (`9/9` real weather synced) |
+| **Private Photo Evidence (Amazon S3)** | `frostline-evidence-136467752701-ap-south-1` (`AES256`, public access blocked) | Live (verified uploads) |
+| **Event Bus (Amazon EventBridge)** | `frostline-events-prod` → rule `frostline-platform-to-sqs` | Live (`failed: 0`) |
+| **Queue & Dead-Letter (Amazon SQS)** | `frostline-events-queue` + `frostline-events-dlq` (`maxReceiveCount=3`) | Live (`dlq: 0`) |
+| **AI Assistant (Amazon Bedrock + Strands)** | `apac.amazon.nova-lite-v1:0` (cross-region serverless inference) | Live (`bedrock_ai`) |
+| **3D Elevation Terrain** | AWS Registry of Open Data — Terrarium DEM (`13,824` vertices) | Live |
+
+### Try All 3 Roles Instantly
+
+You can **Create Account** directly on the live site and pick **Citizen**, **Responder**, or **Commander** from the **Account Type** dropdown, or sign in with the seeded demo accounts (password: `FrostlineDev#2026!`):
+
+- **Villager / Citizen:** `citizen@frostline.in` (`Tenzin Dorje`) — live free map, `112/1077/108` helplines, offline reporting, report tracker, and messages with local officers.
+- **Field Officer / Responder:** `responder@frostline.in` (`Rigzin Namgyal`) — pass status controls, photo verification, stock checks, and direct citizen messaging.
+- **District Officer / Commander:** `commander@frostline.in` (`Meera Thakur`) — 2D free multi-layer map (`Terrain / Satellite / Hills / Roads / Rain & Snow / My Location`), 3D Mountain View, private S3 photo reports, live backup & alert sync, live Bedrock Nova Lite district summary, two-way citizen contact, and human-approved dispatch.
+
+> **Security Note on Role Signup:** Self-selecting `Responder` or `Commander` on public signup is enabled strictly for hackathon judge evaluation (`admin` self-elevation remains blocked and defaults to `citizen`). Production agency deployments restrict privileged roles behind verified government SSO / admin approval.
+> **3-Minute Demo Script & 5-Slide Outline:** [`docs/DEMO_3MIN_SCRIPT.md`](docs/DEMO_3MIN_SCRIPT.md)
+
+---
+
 ## The Problem
 
 Each winter, severe blizzards, extreme cold, avalanches, and blocked high-altitude passes (**Kunzum La**, **Rohtang Pass**, **Baralacha La**, **Shinku La**) isolate remote Himalayan settlements for weeks. District authorities and citizens lack a unified, trustworthy platform that connects:

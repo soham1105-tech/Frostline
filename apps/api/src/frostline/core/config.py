@@ -120,7 +120,7 @@ class Settings(BaseSettings):
     vision_provider: str = Field(default="auto", alias="FROSTLINE_VISION_PROVIDER")
     vision_endpoint_url: str | None = Field(default=None, alias="FROSTLINE_VISION_ENDPOINT_URL")
     vision_bedrock_model_id: str = Field(
-        default="anthropic.claude-3-5-sonnet-20241022-v2:0",
+        default="apac.amazon.nova-lite-v1:0",
         alias="FROSTLINE_VISION_BEDROCK_MODEL_ID",
     )
     vision_confidence_abstention_threshold: float = Field(

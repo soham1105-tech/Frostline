@@ -189,8 +189,8 @@ class BedrockVisionProvider(VisionClassifierProvider):
                 inferred_at=datetime.now(UTC),
                 abstained=True,
                 uncertainty_reason=(
-                    f"Vision inference failed ({type(exc).__name__}); "
-                    "manual responder visual inspection required."
+                    "Automatic photo check was unavailable; "
+                    "please review the photo directly."
                 ),
                 is_validated_himalayan_classifier=False,
             )

@@ -105,7 +105,21 @@ function friendlyCorridorLabel(status?: string): string {
   }
 }
 
+// Smart label placement so neighboring Himalayan valley markers never overlap at default zoom
+const SETTLEMENT_LABEL_ANCHOR: Record<string, "top" | "bottom" | "left" | "right"> = {
+  "LS-DARCHA": "top",
+  "LS-JISPA": "right",
+  "LS-KEYLONG": "left",
+  "LS-SISSU": "bottom",
+  "LS-UDAIPUR": "bottom",
+  "LS-LOSAR": "top",
+  "LS-KIBBER": "top",
+  "LS-KAZA": "bottom",
+  "LS-TABO": "bottom",
+};
+
 function settlementMarkerIcon(
+  code: string,
   name: string,
   score: number | null,
   band: string | undefined,
@@ -122,15 +136,24 @@ function settlementMarkerIcon(
         : "●";
   const labelStyle = selected
     ? "background:#0D0F0E;color:#FFFFFF;border:1px solid #0D0F0E;"
-    : "background:rgba(255,255,255,0.95);color:#141715;border:1px solid #E2E0D8;";
+    : "background:rgba(255,255,255,0.96);color:#141715;border:1px solid #D6D3C9;box-shadow:0 1px 2px rgba(20,23,21,0.12);";
   const safeName = escapeHtml(name);
+  const anchor = SETTLEMENT_LABEL_ANCHOR[code] ?? "bottom";
+  const labelPos =
+    anchor === "top"
+      ? "left:50%;bottom:28px;transform:translateX(-50%);"
+      : anchor === "left"
+        ? "right:28px;top:50%;transform:translateY(-50%);"
+        : anchor === "right"
+          ? "left:28px;top:50%;transform:translateY(-50%);"
+          : "left:50%;top:28px;transform:translateX(-50%);";
   return L.divIcon({
     className: "frostline-map-marker",
-    iconSize: [28, 28],
-    iconAnchor: [14, 14],
-    html: `<div style="display:flex;flex-direction:column;align-items:center;">
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
+    html: `<div style="position:relative;width:24px;height:24px;">
       <div style="width:24px;height:24px;border-radius:999px;background:${bg};color:#FFFFFF;border:2px solid #FFFFFF;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:9.5px;font-weight:700;${ring}">${escapeHtml(badgeText)}</div>
-      <span style="margin-top:2px;padding:0px 5px;border-radius:4px;${labelStyle}font-size:9.5px;font-weight:600;line-height:15px;white-space:nowrap;">${safeName}</span>
+      <span style="position:absolute;${labelPos}padding:0px 5px;border-radius:4px;${labelStyle}font-size:9.5px;font-weight:600;line-height:15px;white-space:nowrap;pointer-events:none;">${safeName}</span>
     </div>`,
   });
 }
@@ -476,6 +499,7 @@ export function HimalayanMap({
             : "";
           const marker = L.marker([lat, lon], {
             icon: settlementMarkerIcon(
+              code,
               name,
               iso ? iso.risk_score : null,
               iso?.risk_band,
