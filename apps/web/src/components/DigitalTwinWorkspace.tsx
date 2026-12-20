@@ -40,7 +40,7 @@ export function DigitalTwinWorkspace({
   scenarios,
   onScenarioCreated,
 }: DigitalTwinWorkspaceProps) {
-  const [name, setName] = useState("72h Severe Snowstorm + Pass Closure");
+  const [name, setName] = useState("3-Day Heavy Snowstorm + Pass Closure");
   const [durationHours, setDurationHours] = useState(72);
   const [snowfall24h, setSnowfall24h] = useState(40);
   const [tempDelta, setTempDelta] = useState(-15);
@@ -112,15 +112,15 @@ export function DigitalTwinWorkspace({
               <CloudSnow className="h-5 w-5 text-sepal-ink" />
             </div>
             <div>
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-sepal-ink">
-                Deterministic Sandbox · Zero Mutation of Live Records
+              <p className="text-[11px] font-semibold text-sepal-ink">
+                Practice Mode · Does Not Change Real Records
               </p>
               <h2 className="mt-0.5 font-serif text-2xl font-medium tracking-tight text-ink-primary">
-                Winter Digital Twin
+                Storm Test
               </h2>
               <p className="mt-1 text-xs text-ink-secondary">
-                Model multi-day Himalayan storm shockwaves and pass closures to quantify isolation
-                shifts and supply depletion before dispatch.
+                Check what happens to villages and supplies if a heavy snowstorm hits or mountain
+                passes close.
               </p>
             </div>
           </div>
@@ -128,10 +128,68 @@ export function DigitalTwinWorkspace({
         </div>
 
         <form onSubmit={handleRun} className="relative mt-5 space-y-5">
+          {/* 1-Tap Quick Storm Presets so officers don't have to guess numbers */}
+          <div>
+            <p className="text-xs font-semibold text-ink-secondary">
+              Quick Storm Presets (1 Tap to Fill)
+            </p>
+            <div className="mt-2 grid gap-2 sm:grid-cols-3">
+              {[
+                {
+                  label: "Light Snow · 1 Day",
+                  desc: "15 cm snow, -5°C, roads open",
+                  name: "1-Day Moderate Snowfall",
+                  hours: 24,
+                  snow: 15,
+                  temp: -5,
+                  wind: 35,
+                  passes: [] as string[],
+                },
+                {
+                  label: "Heavy Blizzard · 3 Days",
+                  desc: "40 cm snow, -15°C, Kunzum closed",
+                  name: "3-Day Heavy Snowstorm + Pass Closure",
+                  hours: 72,
+                  snow: 40,
+                  temp: -15,
+                  wind: 65,
+                  passes: ["PASS-KUNZUM"],
+                },
+                {
+                  label: "Severe Cut-Off · 5 Days",
+                  desc: "70 cm snow, -22°C, high passes closed",
+                  name: "5-Day Severe Storm + High Passes Closed",
+                  hours: 120,
+                  snow: 70,
+                  temp: -22,
+                  wind: 85,
+                  passes: ["PASS-KUNZUM", "PASS-ROHTANG", "PASS-BARALACHA"],
+                },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => {
+                    setName(preset.name);
+                    setDurationHours(preset.hours);
+                    setSnowfall24h(preset.snow);
+                    setTempDelta(preset.temp);
+                    setWindGusts(preset.wind);
+                    setClosedPasses(preset.passes);
+                  }}
+                  className="btn-press rounded-xl border border-canvas-border bg-canvas-ground p-3 text-left transition-colors hover:border-[#0D0F0E] hover:bg-sepal-soft/60"
+                >
+                  <p className="text-xs font-semibold text-ink-primary">{preset.label}</p>
+                  <p className="mt-0.5 text-[11px] text-ink-secondary">{preset.desc}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-6">
             <div className="sm:col-span-2 lg:col-span-2">
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
-                Scenario Designation
+              <label className="block text-xs font-semibold text-ink-secondary">
+                Test Name
               </label>
               <input
                 type="text"
@@ -143,8 +201,8 @@ export function DigitalTwinWorkspace({
             </div>
 
             <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
-                Duration
+              <label className="block text-xs font-semibold text-ink-secondary">
+                How Long
               </label>
               <select
                 value={durationHours}
@@ -160,8 +218,8 @@ export function DigitalTwinWorkspace({
             </div>
 
             <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
-                Snowfall (cm/24h)
+              <label className="block text-xs font-semibold text-ink-secondary">
+                Daily Snow (cm)
               </label>
               <input
                 type="number"
@@ -174,8 +232,8 @@ export function DigitalTwinWorkspace({
             </div>
 
             <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
-                Temp Drop (°C)
+              <label className="block text-xs font-semibold text-ink-secondary">
+                Temp Change (°C)
               </label>
               <input
                 type="number"
@@ -188,8 +246,8 @@ export function DigitalTwinWorkspace({
             </div>
 
             <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
-                Wind Gusts (km/h)
+              <label className="block text-xs font-semibold text-ink-secondary">
+                Wind Speed (km/h)
               </label>
               <input
                 type="number"
@@ -203,8 +261,8 @@ export function DigitalTwinWorkspace({
           </div>
 
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
-              Simulate Closed Mountain Passes & Corridors
+            <p className="text-xs font-semibold text-ink-secondary">
+              Pick Mountain Passes to Close in This Test
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
               {passes.map((p) => {
@@ -239,14 +297,11 @@ export function DigitalTwinWorkspace({
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-canvas-border pt-4">
             <p className="flex items-center gap-1.5 text-xs text-ink-secondary">
               <ShieldAlert className="h-3.5 w-3.5 text-sepal-ink" />
-              <span>
-                All outputs persist strictly tagged{" "}
-                <code className="font-mono font-semibold text-ink-primary">is_simulated=true</code>.
-              </span>
+              <span>Saved as a practice test only — real village and road data stays untouched.</span>
             </p>
             <PrimaryButton type="submit" disabled={running}>
               <Play className="h-4 w-4" />
-              {running ? "Running Simulation..." : "Run Synthetic Scenario"}
+              {running ? "Running Test..." : "Run Storm Test"}
             </PrimaryButton>
           </div>
         </form>
@@ -256,7 +311,7 @@ export function DigitalTwinWorkspace({
       <Suspense
         fallback={
           <div className="flex h-[440px] items-center justify-center rounded-2xl border border-canvas-border bg-white text-xs text-ink-secondary shadow-instrument sm:h-[520px]">
-            Loading 3D Himalayan Terrain Digital Twin...
+            Loading 3D Mountain View...
           </div>
         }
       >
@@ -270,6 +325,7 @@ export function DigitalTwinWorkspace({
           activeScenarioId={active3dScenarioId}
           onSelectScenarioId={setActive3dScenarioId}
           heightClass="h-[440px] sm:h-[520px]"
+          footerHint="Drag to rotate · Scroll to zoom · Preview how storms and closed passes affect villages."
         />
       </Suspense>
 
@@ -278,13 +334,13 @@ export function DigitalTwinWorkspace({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-canvas-border pb-4">
           <div>
             <h3 className="text-base font-semibold text-ink-primary">
-              Saved Synthetic Scenarios{" "}
+              Saved Storm Tests{" "}
               <span className="font-mono text-xs font-normal tabular-nums text-ink-muted">
                 ({scenarios.length})
               </span>
             </h3>
             <p className="text-xs text-ink-secondary">
-              Select two or more scenarios to compare baseline-to-storm consequence deltas.
+              Tick two or more tests below to compare which storm puts more villages at risk.
             </p>
           </div>
           {selectedForCompare.length >= 2 && (
@@ -299,8 +355,8 @@ export function DigitalTwinWorkspace({
           <div className="mt-4">
             <EmptyInstrumentState
               icon={<CloudSnow className="h-5 w-5" />}
-              title="No synthetic scenarios executed yet"
-              description="Configure snowfall, temperature drop, wind gusts, and closed passes above to simulate district-wide winter isolation consequences."
+              title="No storm tests run yet"
+              description="Pick snowfall, cold, wind, and closed passes above to see which villages could be cut off."
             />
           </div>
         ) : (
@@ -330,21 +386,18 @@ export function DigitalTwinWorkspace({
                     </label>
                     <ProvenanceBadge provenance="synthetic" />
                   </div>
-                  <div className="mt-2.5 grid gap-2 text-xs text-ink-secondary sm:grid-cols-3">
+                  <div className="mt-2.5 grid gap-2 text-xs text-ink-secondary sm:grid-cols-2">
                     <span>
-                      Newly isolated:{" "}
+                      Villages cut off:{" "}
                       <strong className="text-ink-primary">
                         {run.diff_summary.newly_isolated_settlements.join(", ") || "None"}
                       </strong>
                     </span>
                     <span className="tabular-nums">
-                      Mean risk shift:{" "}
+                      Average risk increase:{" "}
                       <strong className="font-mono text-ink-primary">
                         +{run.diff_summary.mean_risk_score_delta} pts
                       </strong>
-                    </span>
-                    <span className="font-mono text-[11px] text-ink-muted">
-                      Hash: {run.scenario_hash.slice(0, 12)}
                     </span>
                   </div>
                 </div>
@@ -356,19 +409,19 @@ export function DigitalTwinWorkspace({
         {comparison && (
           <div className="mt-5 overflow-x-auto rounded-xl border border-dashed border-slate-400 bg-canvas-ground p-4">
             <div className="flex items-center justify-between gap-2">
-              <h4 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-ink-primary">
-                Side-by-Side Synthetic Comparison
+              <h4 className="text-xs font-semibold text-ink-primary">
+                Compare Storm Tests
               </h4>
               <ProvenanceBadge provenance="synthetic" />
             </div>
             <table className="mt-3 w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-canvas-border text-[11px] uppercase tracking-wider text-ink-secondary">
-                  <th className="py-2 pr-3 font-semibold">Scenario</th>
-                  <th className="py-2 pr-3 font-semibold">Horizon</th>
-                  <th className="py-2 pr-3 font-semibold">Newly Isolated</th>
-                  <th className="py-2 pr-3 font-semibold">Newly Critical</th>
-                  <th className="py-2 font-semibold">Mean Risk Delta</th>
+                  <th className="py-2 pr-3 font-semibold">Test Name</th>
+                  <th className="py-2 pr-3 font-semibold">Duration</th>
+                  <th className="py-2 pr-3 font-semibold">Villages Cut Off</th>
+                  <th className="py-2 pr-3 font-semibold">High-Risk Villages</th>
+                  <th className="py-2 font-semibold">Risk Increase</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-canvas-border/70">

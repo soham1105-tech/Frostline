@@ -287,3 +287,32 @@ async def test_stage8_situation_brief_fallback_prompt_injection_audit_and_metric
     audit_verify = await client.get("/api/v1/audit/verify", headers=commander_headers)
     assert audit_verify.status_code == 200
     assert audit_verify.json()["valid"] is True
+
+
+def test_create_strands_agent_does_not_pass_duplicate_region_and_session() -> None:
+    """Regression: Strands BedrockModel rejects specifying both region_name and boto_session."""
+    from types import SimpleNamespace
+
+    from frostline.agent.provider import _create_strands_agent
+    from frostline.agent.tools import FrostlineToolContext
+    from frostline.db.models import UserRole
+
+    fake_actor = SimpleNamespace(
+        id="00000000-0000-0000-0000-000000000001",
+        role_enum=UserRole.COMMANDER,
+        district_code="IN-HP-LS",
+    )
+    tool_ctx = FrostlineToolContext(
+        session=None,  # type: ignore[arg-type]
+        actor=fake_actor,  # type: ignore[arg-type]
+        district_code="IN-HP-LS",
+    )
+    agent = _create_strands_agent(
+        tool_ctx=tool_ctx,
+        model_id="apac.amazon.nova-lite-v1:0",
+        aws_region="ap-south-1",
+        language="en",
+        max_output_tokens=256,
+    )
+    assert agent is not None
+

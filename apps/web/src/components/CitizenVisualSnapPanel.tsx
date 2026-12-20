@@ -34,19 +34,19 @@ import {
 function visualStageLabel(stage: DeliveryStage): string {
   switch (stage) {
     case "local_only":
-      return "Local Only";
+      return "Saved on Phone";
     case "queued":
-      return "Queued";
+      return "Waiting for Signal";
     case "synchronising":
-      return "Synchronising";
+      return "Sending...";
     case "server_received":
-      return "Server Received";
+      return "Sent";
     case "acknowledged":
-      return "Acknowledged";
+      return "Seen by Team";
     case "permanent_failure":
-      return "Permanent Error";
+      return "Could Not Send";
     case "conflict":
-      return "Conflict";
+      return "Needs Retry";
   }
 }
 
@@ -258,9 +258,7 @@ export function CitizenVisualSnapPanel({
 
       if (typeof navigator === "undefined" || navigator.onLine) {
         await runSync(true);
-        setStatusNotice(
-          "Photograph received by server — awaiting field responder acknowledgement."
-        );
+        setStatusNotice("Photo sent — local field team will check it soon.");
       } else {
         setStatusNotice(t("visual.savedOffline"));
       }
@@ -358,7 +356,7 @@ export function CitizenVisualSnapPanel({
             <Camera className="h-7 w-7 text-sepal-ink" />
             <span className="text-sm font-semibold text-ink-primary">{t("visual.takePhoto")}</span>
             <span className="text-xs text-ink-secondary">
-              JPEG, PNG, WebP · Auto-compressed · EXIF metadata stripped for privacy
+              Photo is made smaller automatically · Private phone details are removed
             </span>
             <input
               id="visual-photo-input"
@@ -395,7 +393,7 @@ export function CitizenVisualSnapPanel({
         <div className="rounded-2xl border border-canvas-border bg-canvas-ground p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="text-sm font-semibold text-ink-primary">{t("visual.captureGps")}</p>
+              <p className="text-sm font-semibold text-ink-primary">{t("visual.locationHeading")}</p>
               <p className="text-xs text-ink-secondary">{t("visual.gpsRequired")}</p>
             </div>
             <SecondaryButton
@@ -428,7 +426,7 @@ export function CitizenVisualSnapPanel({
               onClick={handleUseVillageCoords}
               className="btn-press min-h-[42px] rounded-xl border border-canvas-border bg-white px-3 text-xs font-semibold text-ink-primary hover:bg-sepal-soft"
             >
-              Use Village Location (±500m)
+              Use Nearest Village Location
             </button>
           </div>
 
@@ -465,7 +463,7 @@ export function CitizenVisualSnapPanel({
         </div>
 
         {/* 3. Optional Hazard Category + Voice-Enabled Description */}
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-2 sm:items-end">
           <div>
             <label
               htmlFor="visual-category"
@@ -530,21 +528,20 @@ export function CitizenVisualSnapPanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 font-semibold text-ink-primary">
               <ShieldAlert className="h-4 w-4 text-sepal-ink" />
-              Provisional Assessment ({lastResult.criticality.priority_level} ·{" "}
-              <span className="font-mono tabular-nums">{lastResult.criticality.score}/100</span>)
+              Initial Check (Priority {lastResult.criticality.priority_level})
             </span>
             <span className="rounded-full bg-signal-amberBg px-2.5 py-0.5 font-semibold text-signal-amber">
-              Unverified · Awaiting Responder Review
+              Waiting for Officer Check
             </span>
           </div>
           <p className="mt-2 text-ink-secondary">
             {lastResult.classification.abstained
-              ? lastResult.classification.uncertainty_reason
-              : `AI Advisory: ${lastResult.classification.predicted_category.replace(/_/g, " ")} (${Math.round(lastResult.classification.confidence * 100)}% confidence)`}
+              ? "A field officer will review your photo directly."
+              : `Suggested issue: ${lastResult.classification.predicted_category.replace(/_/g, " ")}`}
           </p>
           {lastResult.geospatial_assessment.nearest_road_segment_name && (
             <p className="mt-1 text-ink-secondary">
-              Nearest corridor:{" "}
+              Nearest road:{" "}
               <strong className="text-ink-primary">
                 {lastResult.geospatial_assessment.nearest_road_segment_name}
               </strong>

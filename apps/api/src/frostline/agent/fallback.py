@@ -117,17 +117,17 @@ async def build_deterministic_situation_brief(
             provenance=DataProvenance.VERIFIED,
             source_ref=f"geo:passes:{district_code}",
             statement=(
-                f"{len(closed_passes)}/{len(passes)} mountain passes officially closed"
-                + (f" ({', '.join(p.code for p in closed_passes)})" if closed_passes else "")
-                + f"; {len(restricted_passes)} restricted; "
-                f"{len(unknown_passes)} unverified/unknown."
+                f"{len(closed_passes)} of {len(passes)} mountain passes are closed"
+                + (f" ({', '.join(p.name for p in closed_passes)})" if closed_passes else "")
+                + f", {len(restricted_passes)} under caution, and "
+                f"{len(unknown_passes)} not checked yet."
             ),
         )
     )
     if unknown_passes:
         missing.append(
-            f"{len(unknown_passes)} mountain pass(es) have unverified ('unknown') status: "
-            f"{', '.join(p.code for p in unknown_passes)}."
+            f"{len(unknown_passes)} mountain pass(es) need a ground check: "
+            f"{', '.join(p.name for p in unknown_passes)}."
         )
 
     # 2. Live Open-Meteo model forecast freshness facts
@@ -165,18 +165,17 @@ async def build_deterministic_situation_brief(
                 provenance=DataProvenance.LIVE,
                 source_ref=f"open-meteo:{district_code}",
                 statement=(
-                    f"Open-Meteo model forecast (not ground sensors): "
-                    f"{fresh_wx}/{len(settlements)} fresh, {stale_wx} stale/expired"
-                    + (f"; coldest forecast {coldest[0]} ({coldest[1]:.1f}°C)." if coldest else ".")
+                    f"Weather forecast up to date for {fresh_wx} of {len(settlements)} villages"
+                    + (f"; coldest is {coldest[0]} ({coldest[1]:.1f}°C)." if coldest else ".")
                 ),
             )
         )
     if unavail_wx > 0:
         missing.append(
-            f"Open-Meteo forecast not yet synced for {unavail_wx}/{len(settlements)} settlements."
+            f"Weather not updated yet for {unavail_wx} of {len(settlements)} villages."
         )
     if stale_wx > 0:
-        missing.append(f"Open-Meteo forecast is stale/expired for {stale_wx} settlement(s).")
+        missing.append(f"Weather forecast is old for {stale_wx} village(s) — tap Update Weather.")
 
     # 3. Verified demographics coverage
     missing_demo = [s.code for s in settlements if s.code not in demographics_by_code]
@@ -189,19 +188,25 @@ async def build_deterministic_situation_brief(
                 provenance=DataProvenance.VERIFIED,
                 source_ref=f"demographics:{district_code}",
                 statement=(
-                    f"Verified demographics recorded for {len(demographics_by_code)}/"
-                    f"{len(settlements)} settlements ({total_v_pop} residents, "
-                    f"{total_v_vuln} vulnerable)."
+                    f"Population entered for {len(demographics_by_code)} of "
+                    f"{len(settlements)} villages ({total_v_pop} people, "
+                    f"{total_v_vuln} elderly or vulnerable)."
                 ),
             )
         )
     if missing_demo:
         missing.append(
-            f"Verified demographics unrecorded for {len(missing_demo)}/"
-            f"{len(settlements)} settlements."
+            f"Village population not entered yet for {len(missing_demo)} of "
+            f"{len(settlements)} villages."
         )
 
-    # 4. Deterministic estimates: top risk zones, suspected blockages, P0/P1 queue, allocations
+    # 4. Top risk villages, suspected blockages, urgent reports, supply suggestions
+    evac_labels = {
+        "direct_passable": "Road Open",
+        "detour_only": "Alternate Road Only",
+        "restricted_caution": "Drive with Caution",
+        "airlift_or_clearance_required": "Cut Off — Needs Clearance / Helicopter",
+    }
     top_zones = risk_zones[:3]
     if focus_settlement_code:
         focused = [z for z in risk_zones if z.settlement_code == focus_settlement_code.upper()]
@@ -212,15 +217,15 @@ async def build_deterministic_situation_brief(
             )
 
     for z in top_zones:
+        evac_txt = evac_labels.get(z.evacuation_feasibility, "Check road")
         estimates.append(
             GroundedStatement(
                 category="deterministic_estimate",
                 provenance=DataProvenance.ESTIMATED,
                 source_ref=f"geospatial_risk:{z.settlement_code}",
                 statement=(
-                    f"{z.settlement_name} ({z.settlement_code}, {z.elevation_m}m): composite risk "
-                    f"{z.composite_geospatial_risk_score}/100 ({z.risk_band}), evacuation="
-                    f"{z.evacuation_feasibility}, drivers: {'; '.join(z.key_risk_drivers)}."
+                    f"{z.settlement_name}: risk {round(z.composite_geospatial_risk_score)}/100 "
+                    f"· Exit road: {evac_txt}."
                 ),
             )
         )
@@ -232,8 +237,8 @@ async def build_deterministic_situation_brief(
                 timestamp=now,
                 confidence=isolation_by_code[z.settlement_code].confidence,
                 summary=(
-                    f"{z.settlement_name}: risk {z.composite_geospatial_risk_score}/100, "
-                    f"evacuation={z.evacuation_feasibility}."
+                    f"{z.settlement_name}: risk {round(z.composite_geospatial_risk_score)}/100, "
+                    f"{evac_txt}."
                 ),
             )
         )
@@ -246,29 +251,30 @@ async def build_deterministic_situation_brief(
                 provenance=DataProvenance.ESTIMATED,
                 source_ref=f"blocked_roads:{district_code}",
                 statement=(
-                    f"{len(suspected)} corridor(s) have unverified citizen/visual blockage reports "
-                    f"within 3 km ({', '.join(b.segment_code for b in suspected[:3])}); "
-                    "official road status unchanged pending field verification."
+                    f"{len(suspected)} road(s) have unconfirmed blockage reports "
+                    f"({', '.join(b.segment_name for b in suspected[:3])})."
                 ),
             )
         )
         recs.append(
-            f"Verify suspected unverified road blockages via Field Responders/BRO: "
+            f"Send a field officer to check reported roadblocks on: "
             f"{', '.join(b.segment_name for b in suspected[:3])}."
         )
 
     if prioritised.items:
         top_inc = prioritised.items[0]
+        ver_label = (
+            "Confirmed"
+            if top_inc.verification_status == "responder_verified"
+            else "Needs check"
+        )
         estimates.append(
             GroundedStatement(
                 category="deterministic_estimate",
                 provenance=DataProvenance.ESTIMATED,
                 source_ref=f"{top_inc.source_type}:{top_inc.source_id}",
                 statement=(
-                    f"Highest-ranked incident: "
-                    f"[{top_inc.priority_tier} {top_inc.priority_score}/100] "
-                    f"{top_inc.title} ({top_inc.verification_status}, confidence "
-                    f"{round(top_inc.confidence * 100)}%)."
+                    f"Top urgent report: {top_inc.title} ({ver_label})."
                 ),
             )
         )
@@ -286,25 +292,23 @@ async def build_deterministic_situation_brief(
 
     for alloc in allocations.items[:2]:
         recs.append(
-            f"[{alloc.priority_tier} Staging Recommendation — Human Approval Required] "
-            f"{alloc.settlement_name} ({alloc.category}): {alloc.action_note}"
+            f"Suggested supply dispatch (needs officer approval): "
+            f"{alloc.settlement_name} ({alloc.category.replace('_', ' ')}): {alloc.action_note}"
         )
 
     if not recs:
         recs.append(
-            "Sync Open-Meteo weather forecasts, record verified village stocks/demographics, "
-            "and confirm mountain pass operational statuses before winter storms arrive."
+            "Update village weather, enter village stock and population, and check open/closed "
+            "mountain passes."
         )
 
-    top_name = top_zones[0].settlement_name if top_zones else district_code
-    top_score = top_zones[0].composite_geospatial_risk_score if top_zones else 0.0
+    top_name = top_zones[0].settlement_name if top_zones else "Lahaul-Spiti"
+    top_score = round(top_zones[0].composite_geospatial_risk_score) if top_zones else 0
+    high_urg = prioritised.p0_count + prioritised.p1_count
     exec_summary = (
-        f"Deterministic Situation Brief ({district_code}): Highest-risk monitored settlement is "
-        f"{top_name} ({top_score}/100). {len(closed_passes)} pass(es) officially closed, "
-        f"{len(suspected)} suspected unverified blockage(s), "
-        f"{prioritised.p0_count} P0 and {prioritised.p1_count} P1 emergency incident(s), "
-        f"and {allocations.total_recommendations} resource staging recommendation(s) pending "
-        "human commander approval."
+        f"District Summary: {top_name} currently has the highest risk ({top_score}/100). "
+        f"{len(closed_passes)} mountain pass(es) closed, {len(suspected)} reported roadblock(s) "
+        f"waiting for a ground check, and {high_urg} high-urgency report(s)."
     )
 
     return SituationBriefResponse(

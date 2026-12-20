@@ -23,12 +23,12 @@ describe("Data Provenance Contract", () => {
     expect(screen.getByText("Live")).toBeInTheDocument();
 
     rerender(<ProvenanceBadge provenance="verified" />);
-    expect(screen.getByText("Verified")).toBeInTheDocument();
+    expect(screen.getByText("Confirmed")).toBeInTheDocument();
 
     rerender(<ProvenanceBadge provenance="estimated" />);
-    expect(screen.getByText("Estimated")).toBeInTheDocument();
+    expect(screen.getByText("Estimate")).toBeInTheDocument();
 
     rerender(<ProvenanceBadge provenance="synthetic" />);
-    expect(screen.getByText("Synthetic")).toBeInTheDocument();
+    expect(screen.getByText("Test Mode")).toBeInTheDocument();
   });
 });

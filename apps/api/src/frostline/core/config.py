@@ -97,6 +97,7 @@ class Settings(BaseSettings):
     weather_stale_minutes: int = Field(default=360, alias="FROSTLINE_WEATHER_STALE_MINUTES")
 
     aws_region: str = Field(default="ap-south-1", alias="AWS_REGION")
+    aws_endpoint_url: str | None = Field(default=None, alias="AWS_ENDPOINT_URL")
     bedrock_model_id: str = Field(
         default="anthropic.claude-3-5-sonnet-20241022-v2:0",
         alias="BEDROCK_MODEL_ID",
@@ -152,10 +153,12 @@ class Settings(BaseSettings):
         default=15, alias="FROSTLINE_VISUAL_RATE_LIMIT_PER_MIN"
     )
 
-    # Transactional Outbox, EventBridge & Operational SSE
+    # Transactional Outbox, EventBridge, SQS & Operational SSE
     eventbridge_bus_name: str | None = Field(
         default=None, alias="FROSTLINE_EVENTBRIDGE_BUS_NAME"
     )
+    sqs_queue_url: str | None = Field(default=None, alias="FROSTLINE_SQS_QUEUE_URL")
+    sqs_dlq_url: str | None = Field(default=None, alias="FROSTLINE_SQS_DLQ_URL")
     outbox_batch_size: int = Field(default=50, alias="FROSTLINE_OUTBOX_BATCH_SIZE")
     outbox_max_attempts: int = Field(default=5, alias="FROSTLINE_OUTBOX_MAX_ATTEMPTS")
     sse_heartbeat_seconds: float = Field(default=15.0, alias="FROSTLINE_SSE_HEARTBEAT_SECONDS")

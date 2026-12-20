@@ -26,15 +26,15 @@ describe("Multilingual EN/HI/BN & Extended Offline Resilience", () => {
   it("switches cleanly between English, Hindi, and Bengali and updates document lang", async () => {
     render(<LanguageSwitcher />);
 
-    expect(i18n.t("citizen.requestHelp")).toBe("Request Emergency Help");
+    expect(i18n.t("citizen.requestHelp")).toBe("Ask for Emergency Help");
     expect(document.documentElement.lang).toBe("en");
 
     await act(async () => {
       setAppLanguage("hi");
     });
     expect(document.documentElement.lang).toBe("hi");
-    expect(i18n.t("citizen.requestHelp")).toBe("आपातकालीन सहायता मांगें");
-    expect(i18n.t("citizen.reportProblem")).toBe("बंद सड़क या कमी रिपोर्ट करें");
+    expect(i18n.t("citizen.requestHelp")).toBe("तुरंत मदद मांगें");
+    expect(i18n.t("citizen.reportProblem")).toBe("बंद सड़क या कमी बताएं");
 
     await act(async () => {
       setAppLanguage("bn");

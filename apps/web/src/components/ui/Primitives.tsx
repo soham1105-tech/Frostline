@@ -93,13 +93,8 @@ export function DepletionBar({
       <div className="flex items-baseline justify-between gap-2 text-xs">
         <span className="font-semibold capitalize text-ink-primary">
           {label.replace("_", " ")}
-          {freezeRisk && (
-            <span className="ml-1.5 rounded bg-signal-telemetryBg px-1.5 py-0.5 text-[10px] font-semibold text-signal-telemetry">
-              Freeze Risk
-            </span>
-          )}
         </span>
-        <span className="font-mono tabular-nums text-ink-secondary">
+        <span className="shrink-0 font-mono text-[11px] tabular-nums text-ink-secondary">
           {daysRemaining !== null ? `${daysRemaining.toFixed(1)}d` : "No stock data"}
         </span>
       </div>
@@ -109,7 +104,14 @@ export function DepletionBar({
           style={{ width: `${pct}%` }}
         />
       </div>
-      <p className="text-[11px] text-ink-muted">{unitSummary}</p>
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
+        <span>{unitSummary}</span>
+        {freezeRisk && (
+          <span className="rounded bg-signal-telemetryBg px-1.5 py-0.5 text-[10px] font-semibold text-signal-telemetry">
+            Freeze Risk
+          </span>
+        )}
+      </div>
     </div>
   );
 }

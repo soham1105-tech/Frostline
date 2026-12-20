@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   CheckCircle2,
   Download,
@@ -40,6 +41,7 @@ function packAgeHours(iso: string): number {
 }
 
 export function OfflinePackPanel({ districtCode }: OfflinePackPanelProps) {
+  const { t } = useTranslation();
   const [pack, setPack] = useState<DistrictOfflinePackRecord | null>(null);
   const [quota, setQuota] = useState<StorageQuotaInfo | null>(null);
   const [downloading, setDownloading] = useState(false);
@@ -126,7 +128,7 @@ export function OfflinePackPanel({ districtCode }: OfflinePackPanelProps) {
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-base font-semibold text-ink-primary">
-              Offline District Resilience Pack
+              {t("offlinePack.title")}
             </h2>
             {pack ? (
               <span
@@ -137,17 +139,18 @@ export function OfflinePackPanel({ districtCode }: OfflinePackPanelProps) {
                 }`}
               >
                 <CheckCircle2 className="h-3 w-3" />
-                {isStale ? `Cached (${ageH}h old — refresh)` : "Ready Offline"}
+                {isStale
+                  ? t("offlinePack.staleBadge", { hours: ageH })
+                  : t("offlinePack.savedBadge")}
               </span>
             ) : (
               <span className="rounded-full border border-canvas-border bg-canvas-ground px-2.5 py-0.5 text-[11px] font-semibold text-ink-secondary">
-                Not Downloaded
+                {t("offlinePack.notSaved")}
               </span>
             )}
           </div>
           <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
-            Save verified settlements, mountain pass routes, hospitals, official emergency numbers,
-            last-known weather, and map tiles on this phone for zero-signal blizzards.
+            {t("offlinePack.desc")}
           </p>
         </div>
 
@@ -165,11 +168,11 @@ export function OfflinePackPanel({ districtCode }: OfflinePackPanelProps) {
             )}
             {downloading
               ? tileProgress
-                ? `Caching Maps (${tileProgress.done}/${tileProgress.total})`
-                : "Downloading..."
+                ? t("offlinePack.savingMaps", { done: tileProgress.done, total: tileProgress.total })
+                : t("offlinePack.saving")
               : pack
-                ? "Refresh Offline Pack"
-                : "Download Offline Pack"}
+                ? t("offlinePack.updateBtn")
+                : t("offlinePack.saveBtn")}
           </PrimaryButton>
           {pack && (
             <SecondaryButton
@@ -177,7 +180,7 @@ export function OfflinePackPanel({ districtCode }: OfflinePackPanelProps) {
               onClick={() => setExpanded((prev) => !prev)}
               className="min-h-[44px] px-3 text-xs"
             >
-              {expanded ? "Hide Offline Info" : "Open Offline Info"}
+              {expanded ? t("offlinePack.hideBtn") : t("offlinePack.viewBtn")}
             </SecondaryButton>
           )}
         </div>
@@ -197,17 +200,16 @@ export function OfflinePackPanel({ districtCode }: OfflinePackPanelProps) {
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span>
               <strong className="text-ink-primary">{pack.payload.settlements.length}</strong>{" "}
-              villages
+              {t("offlinePack.villages")}
             </span>
             <span>
               <strong className="text-ink-primary">{pack.payload.road_segments.length}</strong>{" "}
-              routes
+              {t("offlinePack.routes")}
             </span>
+            {pack.tilesCachedCount > 0 && <span>{t("offlinePack.offlineMapSaved")}</span>}
             <span>
-              <strong className="text-ink-primary">{pack.tilesCachedCount}</strong> map tiles
-            </span>
-            <span>
-              Saved <span className="font-mono">{new Date(pack.downloadedAt).toLocaleString()}</span>
+              {t("offlinePack.savedAt")}{" "}
+              <span className="font-mono">{new Date(pack.downloadedAt).toLocaleString()}</span>
             </span>
           </div>
           <button
@@ -216,7 +218,7 @@ export function OfflinePackPanel({ districtCode }: OfflinePackPanelProps) {
             className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-ink-secondary hover:bg-white hover:text-signal-critical"
           >
             <Trash2 className="h-3 w-3" />
-            Clear Pack
+            {t("offlinePack.removeBtn")}
           </button>
         </div>
       )}
@@ -225,8 +227,11 @@ export function OfflinePackPanel({ districtCode }: OfflinePackPanelProps) {
         <div className="mt-3 flex items-center gap-2 text-[11px] text-ink-muted">
           <HardDrive className="h-3.5 w-3.5 shrink-0 text-sepal-ink" />
           <span>
-            Offline storage: {formatBytes(quota.usageBytes)} used ({quota.percentUsed}%)
-            {quota.lowSpace ? " — Device space low, consider clearing old caches." : ""}
+            {t("offlinePack.storageUsed", {
+              used: formatBytes(quota.usageBytes),
+              percent: quota.percentUsed,
+            })}
+            {quota.lowSpace ? t("offlinePack.storageLow") : ""}
           </span>
         </div>
       )}
@@ -237,7 +242,7 @@ export function OfflinePackPanel({ districtCode }: OfflinePackPanelProps) {
           <div>
             <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-sepal-ink">
               <PhoneCall className="h-3.5 w-3.5" />
-              Verified Emergency Helplines (Works Offline)
+              {t("offlinePack.helplines")}
             </h3>
             <div className="mt-2 grid gap-2 sm:grid-cols-2">
               {pack.payload.emergency_contacts.map((c) => (
@@ -260,7 +265,7 @@ export function OfflinePackPanel({ districtCode }: OfflinePackPanelProps) {
             <div>
               <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-sepal-ink">
                 <HeartPulse className="h-3.5 w-3.5" />
-                Hospitals & Relief Coordination Hubs
+                {t("offlinePack.hospitals")}
               </h3>
               <div className="mt-2 space-y-2">
                 {pack.payload.emergency_facilities.map((f) => (
@@ -285,8 +290,7 @@ export function OfflinePackPanel({ districtCode }: OfflinePackPanelProps) {
           <div>
             <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-sepal-ink">
               <MapPin className="h-3.5 w-3.5" />
-              Cached Mountain Passes (Snapshot{" "}
-              {new Date(pack.payload.generated_at).toLocaleString()})
+              {t("offlinePack.savedRoads")} ({new Date(pack.payload.generated_at).toLocaleString()})
             </h3>
             <div className="mt-2 grid gap-2 sm:grid-cols-2">
               {pack.payload.mountain_passes.map((p) => (
@@ -298,8 +302,14 @@ export function OfflinePackPanel({ districtCode }: OfflinePackPanelProps) {
                     <p className="font-semibold text-ink-primary">{p.name}</p>
                     <p className="font-mono text-[10px] text-ink-muted">{p.elevation_m} m</p>
                   </div>
-                  <span className="rounded-full border border-canvas-border bg-white px-2 py-0.5 text-[10px] font-semibold uppercase text-ink-secondary">
-                    {p.operational_status}
+                  <span className="rounded-full border border-canvas-border bg-white px-2 py-0.5 text-[10px] font-semibold text-ink-secondary">
+                    {p.operational_status === "open"
+                      ? t("citizen.roadOpen")
+                      : p.operational_status === "closed"
+                        ? t("citizen.roadClosed")
+                        : p.operational_status === "restricted"
+                          ? t("citizen.roadCaution")
+                          : t("citizen.roadChecking")}
                   </span>
                 </div>
               ))}

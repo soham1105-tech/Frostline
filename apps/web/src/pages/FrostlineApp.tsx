@@ -3,29 +3,22 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
-  Bot,
   Camera,
   CheckCircle2,
   ClipboardList,
-  CloudSnow,
   Compass,
   LogOut,
   Map as MapIcon,
-  MessageCircle,
   Mountain,
-  Package,
   Radio,
   ShieldCheck,
 } from "lucide-react";
-import { AgentAssistantPanel } from "@/components/AgentAssistantPanel";
 import { CitizenWorkspace } from "@/components/CitizenWorkspace";
 import { CommanderOverview } from "@/components/CommanderOverview";
-import { DigitalTwinWorkspace } from "@/components/DigitalTwinWorkspace";
 import { HimalayanMap } from "@/components/HimalayanMap";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { OfflineIndicator } from "@/components/OfflineIndicator";
 import { OperationsAndResourcesWorkspace } from "@/components/OperationsAndResourcesWorkspace";
-import { ProvenanceBadge } from "@/components/ProvenanceBadge";
 import { ResponderWorkspace } from "@/components/ResponderWorkspace";
 import { VisualIntelligenceWorkspace } from "@/components/VisualIntelligenceWorkspace";
 import { PrimaryButton, SkeletonBlock, TopographicBackdrop } from "@/components/ui/Primitives";
@@ -64,9 +57,9 @@ import {
   type WeatherLatestItem,
 } from "@/lib/api";
 
-type CitizenTab = "warnings" | "report" | "myReports" | "helpChat";
-type ResponderTab = "field" | "visual" | "map" | "assistant";
-type CommandTab = "map" | "visual" | "operations" | "resources" | "digitalTwin" | "assistant";
+type CitizenTab = "warnings" | "report" | "myReports";
+type ResponderTab = "field" | "visual" | "map";
+type CommandTab = "map" | "visual" | "operations";
 
 export function FrostlineApp() {
   const { t } = useTranslation();
@@ -96,8 +89,10 @@ export function FrostlineApp() {
   const [scenarios, setScenarios] = useState<SimulationRunItem[]>([]);
   const [auditResult, setAuditResult] = useState<AuditVerificationResponse | null>(null);
   const [streamStatus, setStreamStatus] = useState<OperationalStreamStatus>("stopped");
-  const [lastStreamSeq, setLastStreamSeq] = useState<number>(0);
+  const [liveTick, setLiveTick] = useState<number>(0);
+  const [liveNotice, setLiveNotice] = useState<string | null>(null);
   const streamRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const liveNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const healthQuery = useQuery({ queryKey: ["system", "health"], queryFn: fetchHealth, retry: 1 });
   const readyQuery = useQuery({ queryKey: ["system", "ready"], queryFn: fetchReadiness, retry: 1 });
@@ -106,6 +101,14 @@ export function FrostlineApp() {
   const role = session?.user.role;
   const isCitizen = role === "citizen";
   const isResponder = role === "field_responder";
+  const roleLabel =
+    role === "field_responder"
+      ? t("app.roles.field_responder")
+      : role === "commander"
+        ? t("app.roles.commander")
+        : role === "admin"
+          ? t("app.roles.admin")
+          : t("app.roles.citizen");
 
   const refreshCommandData = useCallback(async () => {
     if (!session || session.user.role === "citizen") return;
@@ -140,34 +143,74 @@ export function FrostlineApp() {
     void refreshCommandData();
   }, [refreshCommandData]);
 
-  // District-scoped operational SSE stream for Responders, Commanders & Admins
+  // Real-time SSE stream for ALL signed-in users (citizen-safe channel for Citizens, full channel for Officers)
   useEffect(() => {
-    if (!session || session.user.role === "citizen") {
+    if (!session) {
       setStreamStatus("stopped");
       return;
     }
     const controller = createOperationalEventStream({
       districtCode,
       accessToken: session.accessToken,
+      streamChannel: isCitizen ? "citizen-stream" : "stream",
       onStatusChange: setStreamStatus,
       onEvent: (evt) => {
-        setLastStreamSeq((prev) => Math.max(prev, evt.sequence_no));
+        const summary =
+          typeof evt.payload?.summary === "string"
+            ? evt.payload.summary
+            : evt.event_type === "pass.status_changed"
+              ? "Road status updated"
+              : evt.event_type === "weather.synced"
+                ? "Weather updated"
+                : evt.event_type === "operations.alert_evaluated"
+                  ? "Alerts updated"
+                  : evt.event_type.startsWith("visual.")
+                    ? "New photo report received"
+                    : evt.event_type.startsWith("emergency.report")
+                      ? "Report status updated"
+                      : "Live district update received";
+        setLiveNotice(summary);
+        if (liveNoticeTimerRef.current) clearTimeout(liveNoticeTimerRef.current);
+        liveNoticeTimerRef.current = setTimeout(() => setLiveNotice(null), 5000);
+
         if (streamRefreshTimerRef.current) {
           clearTimeout(streamRefreshTimerRef.current);
         }
         streamRefreshTimerRef.current = setTimeout(() => {
-          void refreshCommandData();
-        }, 400);
+          setLiveTick((prev) => prev + 1);
+          if (!isCitizen) {
+            void refreshCommandData();
+          }
+        }, 300);
       },
     });
+
+    // Safety-net background refresh every 30s while visible and online
+    const interval = setInterval(() => {
+      if (
+        (typeof document === "undefined" || document.visibilityState === "visible") &&
+        (typeof navigator === "undefined" || navigator.onLine)
+      ) {
+        setLiveTick((prev) => prev + 1);
+        if (!isCitizen) {
+          void refreshCommandData();
+        }
+      }
+    }, 30_000);
+
     return () => {
       controller.stop();
+      clearInterval(interval);
       if (streamRefreshTimerRef.current) {
         clearTimeout(streamRefreshTimerRef.current);
         streamRefreshTimerRef.current = null;
       }
+      if (liveNoticeTimerRef.current) {
+        clearTimeout(liveNoticeTimerRef.current);
+        liveNoticeTimerRef.current = null;
+      }
     };
-  }, [session, districtCode, refreshCommandData]);
+  }, [session, districtCode, isCitizen, refreshCommandData]);
 
   async function handleAuthSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -187,7 +230,9 @@ export function FrostlineApp() {
       setPassword("");
     } catch (err) {
       setAuthError(
-        err instanceof ApiClientError ? `${err.message} (${err.code})` : "Unable to reach API."
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not connect right now. Please try again."
       );
     } finally {
       setSubmitting(false);
@@ -234,16 +279,18 @@ export function FrostlineApp() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            {session && !isCitizen && streamStatus !== "stopped" && (
+            {session && streamStatus !== "stopped" && (
               <span
                 role="status"
                 aria-live="polite"
                 title={
-                  lastStreamSeq > 0
-                    ? `Operational event stream (${streamStatus}) — cursor #${lastStreamSeq}`
-                    : `Operational event stream (${streamStatus})`
+                  streamStatus === "live"
+                    ? "Receiving live district updates automatically"
+                    : streamStatus === "offline"
+                      ? "No network connection"
+                      : "Reconnecting to live updates"
                 }
-                className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium lg:inline-flex ${
+                className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium sm:inline-flex ${
                   streamStatus === "live"
                     ? "border-sepal-border bg-sepal-soft/60 text-sepal-ink"
                     : "border-amber-300 bg-amber-50 text-amber-950"
@@ -251,21 +298,16 @@ export function FrostlineApp() {
               >
                 <span
                   className={`h-2 w-2 rounded-full ${
-                    streamStatus === "live" ? "bg-emerald-600" : "bg-amber-500"
+                    streamStatus === "live" ? "animate-pulse bg-emerald-600" : "bg-amber-500"
                   }`}
                 />
                 <span>
                   {streamStatus === "live"
-                    ? "Live Ops"
+                    ? t("app.live")
                     : streamStatus === "offline"
-                      ? "Ops Offline"
-                      : "Syncing Ops"}
+                      ? t("app.noSignal")
+                      : t("app.updating")}
                 </span>
-                {lastStreamSeq > 0 && (
-                  <span className="font-mono text-[10px] tabular-nums opacity-75">
-                    #{lastStreamSeq}
-                  </span>
-                )}
               </span>
             )}
             <OfflineIndicator />
@@ -273,8 +315,9 @@ export function FrostlineApp() {
             {session && (
               <button
                 type="button"
+                aria-label={t("app.signOut")}
                 onClick={() => void signOut()}
-                className="btn-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-canvas-border bg-white px-3 text-xs font-semibold text-ink-primary hover:bg-canvas-subtle sm:min-h-[44px]"
+                className="btn-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-canvas-border bg-white px-3 text-xs font-semibold text-ink-primary hover:bg-sepal-soft sm:min-h-[44px]"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">{t("app.signOut")}</span>
@@ -297,7 +340,6 @@ export function FrostlineApp() {
                       { id: "warnings", label: t("nav.warnings"), icon: AlertTriangle },
                       { id: "report", label: t("nav.report"), icon: Radio },
                       { id: "myReports", label: t("nav.myReports"), icon: ClipboardList },
-                      { id: "helpChat", label: t("nav.helpChat"), icon: MessageCircle },
                     ] as const
                   ).map((item) => (
                     <button
@@ -317,10 +359,9 @@ export function FrostlineApp() {
                 ) : isResponder ? (
                   (
                     [
-                      { id: "field", label: "Field Console", icon: Compass },
+                      { id: "field", label: "Field Work", icon: Compass },
                       { id: "visual", label: t("nav.visualIntel"), icon: Camera },
                       { id: "map", label: t("nav.commandMap"), icon: MapIcon },
-                      { id: "assistant", label: t("nav.assistant"), icon: Bot },
                     ] as const
                   ).map((item) => (
                     <button
@@ -342,10 +383,7 @@ export function FrostlineApp() {
                     [
                       { id: "map", label: t("nav.commandMap"), icon: MapIcon },
                       { id: "visual", label: t("nav.visualIntel"), icon: Camera },
-                      { id: "operations", label: t("nav.operations"), icon: Radio },
-                      { id: "resources", label: t("nav.resources"), icon: Package },
-                      { id: "digitalTwin", label: t("nav.digitalTwin"), icon: CloudSnow },
-                      { id: "assistant", label: t("nav.assistant"), icon: Bot },
+                      { id: "operations", label: "Alerts", icon: Radio },
                     ] as const
                   ).map((item) => (
                     <button
@@ -369,8 +407,8 @@ export function FrostlineApp() {
                 <span className="hidden whitespace-nowrap font-medium text-ink-primary lg:inline">
                   {session.user.full_name}
                 </span>
-                <span className="hidden whitespace-nowrap rounded-full bg-sepal-soft px-2.5 py-0.5 font-mono text-[11px] font-semibold text-sepal-ink lg:inline-flex">
-                  {session.user.role}
+                <span className="hidden whitespace-nowrap rounded-full bg-sepal-soft px-2.5 py-0.5 text-[11px] font-semibold text-sepal-ink lg:inline-flex">
+                  {roleLabel}
                 </span>
                 {(session.user.role === "commander" || session.user.role === "admin") && (
                   <button
@@ -381,9 +419,9 @@ export function FrostlineApp() {
                     <ShieldCheck className="h-3.5 w-3.5 text-signal-verified" />
                     {auditResult
                       ? auditResult.valid
-                        ? `Audit Verified (${auditResult.records})`
-                        : "Audit Tamper Alert"
-                      : "Verify Audit"}
+                        ? `Records Safe (${auditResult.records})`
+                        : "Record Check Alert"
+                      : "Check Records"}
                   </button>
                 )}
               </div>
@@ -393,6 +431,25 @@ export function FrostlineApp() {
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+        {session && liveNotice && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mb-4 flex items-center justify-between gap-2 rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-950 shadow-sm"
+          >
+            <span className="inline-flex items-center gap-2">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-600" />
+              Live update: {liveNotice}
+            </span>
+            <button
+              type="button"
+              onClick={() => setLiveNotice(null)}
+              className="rounded-lg px-2 py-0.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+            >
+              OK
+            </button>
+          </div>
+        )}
         {!session ? (
           /* Editorial Asymmetric Landing — Flat Structural Rules, ZERO Nested Cards */
           <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12 lg:gap-10">
@@ -400,63 +457,54 @@ export function FrostlineApp() {
               <div className="relative overflow-hidden rounded-3xl border border-canvas-border bg-white p-6 shadow-instrument sm:p-9">
                 <TopographicBackdrop className="absolute inset-0 h-full w-full" />
                 <div className="relative">
-                  <div className="inline-flex items-center gap-2 rounded-full bg-sepal-soft px-3.5 py-1.5 text-xs font-semibold text-sepal-ink">
-                    <span>
-                      {district ? `${district.name}, ${district.region}` : t("app.region")}
-                    </span>
-                    <span className="font-mono text-[11px] text-sepal-ink/80">2,740–6,517 m</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex items-center gap-2 rounded-full bg-sepal-soft px-3.5 py-1.5 text-xs font-semibold text-sepal-ink">
+                      <span>{t("app.region")}</span>
+                    </div>
+                    {readyQuery.isLoading ? (
+                      <SkeletonBlock className="h-6 w-28" />
+                    ) : readyQuery.data?.status === "ready" ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-900">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-signal-verified" />
+                        Online &amp; Live
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-950">
+                        Offline Mode Ready
+                      </span>
+                    )}
                   </div>
 
                   <h1 className="mt-5 font-serif text-3xl font-medium leading-[1.12] tracking-tight text-ink-primary sm:text-[42px]">
-                    Alpine field intelligence for Himalayan winter resilience.
+                    Winter road &amp; village safety for Lahaul-Spiti.
                   </h1>
 
                   <p className="mt-4 max-w-[62ch] text-sm leading-relaxed text-ink-secondary sm:text-base">
-                    Know which mountain passes are open, track village food and heating fuel
-                    runways, and report blocked roads or emergencies even without cellular signal.
+                    See which mountain roads are open, check village food and fuel, or ask for
+                    emergency help — works even when mobile network is gone.
                   </p>
 
-                  {/* Structural Hairline Instrument Strip (NOT nested cards) */}
-                  <dl className="mt-8 grid grid-cols-1 gap-5 border-t border-canvas-border pt-6 sm:grid-cols-3">
-                    <div>
-                      <dt className="text-xs font-medium text-ink-muted">Operational Region</dt>
-                      <dd className="mt-1 text-sm font-semibold text-ink-primary">
-                        {district ? `${district.name}, ${district.region}` : "Lahaul-Spiti"}
-                      </dd>
-                      <p className="mt-0.5 text-xs text-ink-secondary">
-                        HQ {district?.headquarters ?? "Keylong"}
+                  {/* Simple 3-Step Guide for Everyday Users */}
+                  <div className="mt-7 grid grid-cols-1 gap-3 border-t border-canvas-border pt-6 sm:grid-cols-3">
+                    <div className="rounded-2xl bg-canvas-ground p-3.5">
+                      <p className="text-xs font-bold text-sepal-ink">1. Check Roads &amp; Alerts</p>
+                      <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+                        Live road open/closed status and weather alerts for your village.
                       </p>
                     </div>
-
-                    <div>
-                      <dt className="text-xs font-medium text-ink-muted">Spatial Engine</dt>
-                      <dd className="mt-1 text-sm font-semibold text-ink-primary">
-                        {readyQuery.isLoading ? (
-                          <SkeletonBlock className="h-5 w-28" />
-                        ) : readyQuery.data?.status === "ready" ? (
-                          <span className="inline-flex items-center gap-1.5">
-                            <CheckCircle2 className="h-4 w-4 text-signal-verified" />
-                            Connected & Ready
-                          </span>
-                        ) : (
-                          "Offline-Ready PWA"
-                        )}
-                      </dd>
-                      <p className="mt-0.5 text-xs text-ink-secondary">
-                        Android-first offline sync
+                    <div className="rounded-2xl bg-canvas-ground p-3.5">
+                      <p className="text-xs font-bold text-sepal-ink">2. Report in 1 Tap</p>
+                      <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+                        Send a photo or speak in Hindi, Bengali, or English — even offline.
                       </p>
                     </div>
-
-                    <div>
-                      <dt className="text-xs font-medium text-ink-muted">Data Transparency</dt>
-                      <dd className="mt-1.5 flex flex-wrap gap-1.5">
-                        <ProvenanceBadge provenance="live" />
-                        <ProvenanceBadge provenance="verified" />
-                        <ProvenanceBadge provenance="estimated" />
-                        <ProvenanceBadge provenance="synthetic" />
-                      </dd>
+                    <div className="rounded-2xl bg-canvas-ground p-3.5">
+                      <p className="text-xs font-bold text-sepal-ink">3. Fast Local Help</p>
+                      <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+                        Field officers verify reports on the ground and coordinate relief teams.
+                      </p>
                     </div>
-                  </dl>
+                  </div>
                 </div>
               </div>
             </section>
@@ -469,7 +517,7 @@ export function FrostlineApp() {
                       {mode === "login" ? t("app.signIn") : t("app.register")}
                     </h2>
                     <p className="mt-0.5 text-xs text-ink-secondary">
-                      Citizens, field responders & district commanders
+                      For local residents, field officers &amp; district officers
                     </p>
                   </div>
                   <button
@@ -478,7 +526,7 @@ export function FrostlineApp() {
                       setAuthError(null);
                       setMode(mode === "login" ? "register" : "login");
                     }}
-                    className="btn-press min-h-[44px] rounded-xl px-3 text-xs font-semibold text-sepal-ink hover:bg-sepal-soft"
+                    className="btn-press min-h-[44px] shrink-0 whitespace-nowrap rounded-xl px-3 text-xs font-semibold text-sepal-ink hover:bg-sepal-soft"
                   >
                     {mode === "login" ? t("app.register") : t("app.signIn")}
                   </button>
@@ -558,21 +606,14 @@ export function FrostlineApp() {
             </section>
           </div>
         ) : isCitizen ? (
-          citizenTab === "helpChat" ? (
-            <AgentAssistantPanel
-              accessToken={session.accessToken}
-              districtCode={districtCode}
-              mode="citizen"
-            />
-          ) : (
-            <CitizenWorkspace
-              accessToken={session.accessToken}
-              userId={session.user.id}
-              districtCode={districtCode}
-              activeTab={citizenTab}
-              onChangeTab={setCitizenTab}
-            />
-          )
+          <CitizenWorkspace
+            accessToken={session.accessToken}
+            userId={session.user.id}
+            districtCode={districtCode}
+            activeTab={citizenTab}
+            liveTick={liveTick}
+            onChangeTab={setCitizenTab}
+          />
         ) : isResponder ? (
           responderTab === "field" ? (
             <ResponderWorkspace
@@ -589,12 +630,17 @@ export function FrostlineApp() {
               accessToken={session.accessToken}
               districtCode={districtCode}
               role={session.user.role}
+              liveTick={liveTick}
               onOperationalDataChanged={refreshCommandData}
             />
-          ) : responderTab === "map" ? (
-            <HimalayanMap geojson={geojson} isolation={isolation} reports={reports} />
           ) : (
-            <AgentAssistantPanel accessToken={session.accessToken} districtCode={districtCode} />
+            <HimalayanMap
+              geojson={geojson}
+              isolation={isolation}
+              weather={weather}
+              reports={reports}
+              liveTick={liveTick}
+            />
           )
         ) : (
           <div className="space-y-6">
@@ -611,6 +657,7 @@ export function FrostlineApp() {
                 actions={actions}
                 reports={reports}
                 scenarios={scenarios}
+                liveTick={liveTick}
                 onRefreshAll={refreshCommandData}
               />
             )}
@@ -620,16 +667,17 @@ export function FrostlineApp() {
                 accessToken={session.accessToken}
                 districtCode={districtCode}
                 role={session.user.role}
+                liveTick={liveTick}
                 onOperationalDataChanged={refreshCommandData}
               />
             )}
 
-            {(commandTab === "operations" || commandTab === "resources") && (
+            {commandTab === "operations" && (
               <OperationsAndResourcesWorkspace
                 accessToken={session.accessToken}
                 role={session.user.role}
                 districtCode={districtCode}
-                section={commandTab}
+                section="operations"
                 passes={passes}
                 weather={weather}
                 isolation={isolation}
@@ -642,23 +690,6 @@ export function FrostlineApp() {
                 onRefreshAll={refreshCommandData}
               />
             )}
-
-            {commandTab === "digitalTwin" && (
-              <DigitalTwinWorkspace
-                accessToken={session.accessToken}
-                districtCode={districtCode}
-                geojson={geojson}
-                weather={weather}
-                isolation={isolation}
-                passes={passes}
-                scenarios={scenarios}
-                onScenarioCreated={(run) => setScenarios((prev) => [run, ...prev])}
-              />
-            )}
-
-            {commandTab === "assistant" && (
-              <AgentAssistantPanel accessToken={session.accessToken} districtCode={districtCode} />
-            )}
           </div>
         )}
       </main>
@@ -669,18 +700,13 @@ export function FrostlineApp() {
           aria-label="Mobile navigation"
           className="fixed inset-x-0 bottom-0 z-30 border-t border-canvas-border bg-white/95 backdrop-blur md:hidden"
         >
-          <div
-            className={`grid gap-1 px-2 py-1.5 ${
-              isCitizen || isResponder ? "grid-cols-4" : "grid-cols-6"
-            }`}
-          >
+          <div className="grid grid-cols-3 gap-1 px-2 py-1.5">
             {isCitizen
               ? (
                   [
                     { id: "warnings", label: t("nav.warnings"), icon: AlertTriangle },
                     { id: "report", label: t("nav.report"), icon: Radio },
                     { id: "myReports", label: t("nav.myReports"), icon: ClipboardList },
-                    { id: "helpChat", label: t("nav.helpChat"), icon: MessageCircle },
                   ] as const
                 ).map((item) => (
                   <button
@@ -701,9 +727,8 @@ export function FrostlineApp() {
                 ? (
                     [
                       { id: "field", label: "Field", icon: Compass },
-                      { id: "visual", label: "Visual", icon: Camera },
+                      { id: "visual", label: "Photos", icon: Camera },
                       { id: "map", label: t("nav.commandMap"), icon: MapIcon },
-                      { id: "assistant", label: "AI", icon: Bot },
                     ] as const
                   ).map((item) => (
                     <button
@@ -723,11 +748,8 @@ export function FrostlineApp() {
                 : (
                     [
                       { id: "map", label: t("nav.commandMap"), icon: MapIcon },
-                      { id: "visual", label: "Visual", icon: Camera },
-                      { id: "operations", label: "Ops", icon: Radio },
-                      { id: "resources", label: "Supply", icon: Package },
-                      { id: "digitalTwin", label: "Twin", icon: CloudSnow },
-                      { id: "assistant", label: "AI", icon: Bot },
+                      { id: "visual", label: "Photos", icon: Camera },
+                      { id: "operations", label: "Alerts", icon: Radio },
                     ] as const
                   ).map((item) => (
                     <button

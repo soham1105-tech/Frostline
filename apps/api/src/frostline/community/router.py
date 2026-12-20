@@ -475,18 +475,20 @@ async def get_citizen_warnings(
         )
     ).scalars().all()
     for mp in closed_passes:
+        is_closed = mp.operational_status == "closed"
+        src = mp.status_source or "District Control Room"
+        if "command update" in src.lower():
+            src = "District Control Room"
+        closed_msg = f"{mp.highway_ref} confirmed closed by {src}. Avoid travel on this route."
+        caution_msg = f"{mp.highway_ref} has road restrictions ({src}). Travel only if needed."
         items.append(
             CitizenWarningItem(
                 id=f"pass:{mp.code}",
                 kind="road_pass_closure",
-                severity="critical" if mp.operational_status == "closed" else "high",
+                severity="critical" if is_closed else "high",
                 settlement_code=None,
-                title=f"{mp.name} is currently {mp.operational_status}",
-                guidance=(
-                    f"Highway {mp.highway_ref} ({mp.elevation_m}m) reported "
-                    f"{mp.operational_status} by {mp.status_source or 'local authority'}. "
-                    "Avoid non-essential travel."
-                ),
+                title=f"{mp.name} road is {'closed' if is_closed else 'under caution'}",
+                guidance=closed_msg if is_closed else caution_msg,
                 provenance=DataProvenance(mp.status_provenance or "verified"),
                 updated_at=mp.status_updated_at or now,
             )

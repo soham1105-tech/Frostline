@@ -43,7 +43,10 @@ async def test_isolation_engine_exposes_missing_data_without_fabricating_inputs(
         assert item["provenance"] == "estimated"
         assert item["confidence"] < 0.6
         assert any("weather" in lim.lower() for lim in item["data_limitations"])
-        assert any("demographic" in lim.lower() for lim in item["data_limitations"])
+        assert any(
+            "population" in lim.lower() or "demographic" in lim.lower()
+            for lim in item["data_limitations"]
+        )
         assert len(item["factor_contributions"]) == 4
         # Weighted contributions must sum accurately to risk_score
         total = sum(f["weighted_contribution"] for f in item["factor_contributions"])

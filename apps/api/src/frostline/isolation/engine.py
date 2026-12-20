@@ -227,11 +227,8 @@ def _score_vulnerability(
             0.0,
             False,
             0.15,
-            "No demographic or vulnerability profile recorded; not fabricated.",
-            [
-                "Demographic and vulnerability profile missing; record via "
-                "PUT /api/v1/resources/settlements/{code}/demographics."
-            ],
+            "Village population details not entered yet.",
+            ["Village population details not entered yet."],
         )
 
     vuln_ratio = demographics.vulnerable_total / max(demographics.total_population, 1)

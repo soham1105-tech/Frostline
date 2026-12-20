@@ -106,4 +106,45 @@ describe("Operational SSE stream client", () => {
     expect(d5).toBeGreaterThan(d1);
     expect(d5).toBeLessThanOrEqual(30_000);
   });
+
+  it("connects to citizen-stream channel when requested for citizens", async () => {
+    const seenUrls: string[] = [];
+    const encoder = new TextEncoder();
+    const fakeFetch = vi.fn(async (input: RequestInfo | URL) => {
+      seenUrls.push(String(input));
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              `id: 42\nevent: pass.status_changed\ndata: {"sequence_no":42,"event_id":"e-42","schema_version":"1.0","event_type":"pass.status_changed","district_code":"IN-HP-LS","aggregate_type":"mountain_pass","aggregate_id":"PASS-KUNZUM","severity":"high","provenance":"verified","correlation_id":"c1","causation_id":null,"payload":{"summary":"Road status updated"},"created_at":"2026-12-20T00:00:00Z"}\n\n`
+            )
+          );
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    });
+
+    const received: OperationalStreamEvent[] = [];
+    const controller = createOperationalEventStream({
+      districtCode: "IN-HP-LS",
+      accessToken: "citizen-jwt",
+      streamChannel: "citizen-stream",
+      fetchImpl: fakeFetch as unknown as typeof fetch,
+      onEvent: (evt) => {
+        received.push(evt);
+        controller.stop();
+      },
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    controller.stop();
+
+    expect(seenUrls[0]).toContain("/events/districts/IN-HP-LS/citizen-stream");
+    expect(received).toHaveLength(1);
+    expect(received[0].payload.summary).toBe("Road status updated");
+  });
 });

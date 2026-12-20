@@ -187,10 +187,10 @@ async def detect_blocked_roads_postgis(
             state = "suspected_blocked_unverified"
             prov = DataProvenance.ESTIMATED
             req_verify = True
+            total_near = rep_count + vis_count
             summary = (
-                f"PostGIS detected {rep_count} community report(s) and {vis_count} visual "
-                f"cluster(s) within 3 km (nearest {min_dist_m} m). Unverified — requires field "
-                "responder confirmation; official road status NOT auto-modified."
+                f"{total_near} local report(s) near this road — waiting for a field officer to "
+                "check on the ground."
             )
         else:
             state = "passable_or_unknown"
@@ -201,7 +201,9 @@ async def detect_blocked_roads_postgis(
             )
             req_verify = seg.operational_status == OperationalStatus.UNKNOWN.value
             summary = (
-                f"No blockage reports detected; official status is '{seg.operational_status}'."
+                "No blockage reports on this road."
+                if seg.operational_status != OperationalStatus.UNKNOWN.value
+                else "No blockage reports yet; road needs a ground check."
             )
 
         results.append(

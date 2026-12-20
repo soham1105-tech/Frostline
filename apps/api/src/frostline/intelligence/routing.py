@@ -191,16 +191,18 @@ def compute_settlement_evacuation_plan(
                     if restricted_segs
                     else "passable"
                 )
+                pass_names_hit = [
+                    pass_by_code[pc].name if pc in pass_by_code else pc for pc in passes_hit
+                ]
                 explanation = (
-                    f"{round(total_km, 1)} km ({round(total_min)} min est.) to {dest_name}; "
-                    f"max elev {max_elev} m"
+                    f"{round(total_km, 1)} km (~{round(total_min)} min) to {dest_name}"
                     + (
-                        f", crosses {', '.join(passes_hit)}"
-                        if passes_hit
-                        else ", valley floor corridor"
+                        f" via {', '.join(pass_names_hit)}"
+                        if pass_names_hit
+                        else " along valley road"
                     )
                     + (
-                        f"; WARNING: {len(suspected_segs)} unverified citizen blockage report(s)"
+                        f" · {len(suspected_segs)} reported roadblock(s) waiting for check"
                         if suspected_segs
                         else ""
                     )
@@ -288,13 +290,13 @@ def compute_settlement_evacuation_plan(
     )
     if unknown_count > 0:
         limitations.append(
-            f"{unknown_count}/{len(road_segments)} district road segments currently have "
-            "'unknown' official status; field verification required before convoy movement."
+            f"{unknown_count} of {len(road_segments)} district roads have not been checked on the "
+            "ground yet."
         )
     if suspected_blocked_codes and not avoid_suspected_blockages:
         limitations.append(
-            f"{len(suspected_blocked_codes)} corridor(s) have unverified blockage reports; "
-            "toggle avoid_suspected_blockages=true to evaluate conservative detours."
+            f"{len(suspected_blocked_codes)} road(s) have unconfirmed blockage reports — turn on "
+            "'Skip Reported Roadblocks' to check alternate routes."
         )
 
     return SettlementEvacuationPlanResponse(

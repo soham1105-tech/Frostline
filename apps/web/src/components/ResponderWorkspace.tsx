@@ -103,10 +103,11 @@ export function ResponderWorkspace({
             <Compass className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-lg font-bold text-ink-primary">Field Operations Console</h1>
+            <h1 className="text-lg font-bold text-ink-primary">Field Officer Dashboard</h1>
             <p className="text-xs text-ink-secondary">
-              District {districtCode} · {pendingReports.length} unverified reports ·{" "}
-              {actionableTasks.length} field tasks ready
+              {pendingReports.length} {pendingReports.length === 1 ? "report" : "reports"} to check
+              {" · "}
+              {actionableTasks.length} {actionableTasks.length === 1 ? "task" : "tasks"} assigned
             </p>
           </div>
         </div>
@@ -114,13 +115,13 @@ export function ResponderWorkspace({
           type="button"
           disabled={busy}
           onClick={() =>
-            void exec("Synced latest Open-Meteo forecasts.", async () => {
+            void exec("Weather forecast updated.", async () => {
               await triggerWeatherSync(accessToken, districtCode);
             })
           }
         >
           <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />
-          Sync Weather
+          Update Weather
         </PrimaryButton>
       </section>
 
@@ -141,7 +142,7 @@ export function ResponderWorkspace({
       <section className="rounded-2xl border border-canvas-border bg-white p-5 shadow-instrument">
         <div className="flex items-center gap-2">
           <Route className="h-5 w-5 text-sepal-ink" />
-          <h2 className="text-base font-semibold text-ink-primary">Mountain Pass Status Updates</h2>
+          <h2 className="text-base font-semibold text-ink-primary">Update Road &amp; Pass Status</h2>
         </div>
         <div className="mt-4 divide-y divide-canvas-border">
           {passes.map((mp) => (
@@ -158,27 +159,33 @@ export function ResponderWorkspace({
                 </p>
               </div>
               <div className="grid grid-cols-3 gap-2">
-                {(["open", "restricted", "closed"] as const).map((st) => (
+                {(
+                  [
+                    { id: "open", label: "Open", activeClass: "border-emerald-700 bg-emerald-700 text-white" },
+                    { id: "restricted", label: "Caution", activeClass: "border-amber-600 bg-amber-600 text-white" },
+                    { id: "closed", label: "Closed", activeClass: "border-red-700 bg-red-700 text-white" },
+                  ] as const
+                ).map((st) => (
                   <button
-                    key={st}
+                    key={st.id}
                     type="button"
                     disabled={busy}
                     onClick={() =>
-                      void exec(`Pass ${mp.name} marked ${st}.`, async () => {
+                      void exec(`Road ${mp.name} marked ${st.label}.`, async () => {
                         await updatePassStatus(accessToken, mp.code, {
-                          operational_status: st,
+                          operational_status: st.id,
                           status_provenance: "verified",
-                          status_source: "Field Responder Visual Check",
+                          status_source: "Field Officer Visual Check",
                         });
                       })
                     }
-                    className={`btn-press min-h-[48px] rounded-xl border px-3 text-xs font-semibold capitalize ${
-                      mp.operational_status === st
-                        ? "border-[#0D0F0E] bg-[#0D0F0E] text-white"
+                    className={`btn-press min-h-[48px] rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                      mp.operational_status === st.id
+                        ? st.activeClass
                         : "border-canvas-border bg-canvas-ground text-ink-primary hover:bg-sepal-soft"
                     }`}
                   >
-                    {st}
+                    {st.label}
                   </button>
                 ))}
               </div>
@@ -192,12 +199,12 @@ export function ResponderWorkspace({
         <div className="flex items-center gap-2">
           <ClipboardCheck className="h-5 w-5 text-sepal-ink" />
           <h2 className="text-base font-semibold text-ink-primary">
-            Assigned Field Tasks ({actionableTasks.length})
+            Your Tasks ({actionableTasks.length})
           </h2>
         </div>
         {actionableTasks.length === 0 ? (
           <p className="mt-3 text-sm text-ink-secondary">
-            No open or dispatched field tasks awaiting responder confirmation right now.
+            No tasks waiting for you right now.
           </p>
         ) : (
           <div className="mt-4 divide-y divide-canvas-border">
@@ -208,26 +215,38 @@ export function ResponderWorkspace({
                   <div>
                     <p className="text-sm font-semibold text-ink-primary">{act.title}</p>
                     <p className="mt-0.5 text-xs text-ink-secondary">
-                      {act.settlement_code} · Status: <strong>{act.status}</strong>
+                      {isolation.find((i) => i.settlement_code === act.settlement_code)?.settlement_name ??
+                        act.settlement_code}{" "}
+                      · Status:{" "}
+                      <strong>
+                        {act.status === "open"
+                          ? "New"
+                          : act.status === "dispatched"
+                            ? "Team Sent"
+                            : act.status}
+                      </strong>
                     </p>
                   </div>
                   <PrimaryButton
                     type="button"
                     disabled={busy}
                     onClick={() =>
-                      void exec(`Task marked ${nextStatus}.`, async () => {
-                        await transitionAction(accessToken, act.id, {
-                          to_status: nextStatus,
-                          expected_version: act.version,
-                          notes: `Confirmed on-site by field responder (${nextStatus}).`,
-                          human_approval_confirmed: false,
-                        });
-                      })
+                      void exec(
+                        nextStatus === "acknowledged" ? "Task marked Seen." : "Task marked Done.",
+                        async () => {
+                          await transitionAction(accessToken, act.id, {
+                            to_status: nextStatus,
+                            expected_version: act.version,
+                            notes: `Confirmed on-site by Field Officer.`,
+                            human_approval_confirmed: false,
+                          });
+                        }
+                      )
                     }
                     className="min-h-[48px]"
                   >
                     <CheckCircle2 className="h-4 w-4" />
-                    {nextStatus === "acknowledged" ? "Acknowledge Task" : "Verify Field Delivery"}
+                    {nextStatus === "acknowledged" ? "Mark Task Seen" : "Confirm Work Done"}
                   </PrimaryButton>
                 </div>
               );
@@ -240,10 +259,10 @@ export function ResponderWorkspace({
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="rounded-2xl border border-canvas-border bg-white p-5 shadow-instrument">
           <h2 className="text-base font-semibold text-ink-primary">
-            Unverified Citizen Reports ({pendingReports.length})
+            Citizen Reports to Check ({pendingReports.length})
           </h2>
           {pendingReports.length === 0 ? (
-            <p className="mt-3 text-sm text-ink-secondary">All citizen reports have been reviewed.</p>
+            <p className="mt-3 text-sm text-ink-secondary">All citizen reports have been checked.</p>
           ) : (
             <div className="mt-4 space-y-3">
               {pendingReports.map((rep) => (
@@ -265,13 +284,13 @@ export function ResponderWorkspace({
                       }
                       className="min-h-[46px] text-xs"
                     >
-                      Verify Incident
+                      Confirm Report
                     </PrimaryButton>
                     <SecondaryButton
                       type="button"
                       disabled={busy}
                       onClick={() =>
-                        void exec("Report closed as unconfirmed.", async () => {
+                        void exec("Report closed as not confirmed.", async () => {
                           await verifyCommunityReport(accessToken, rep.id, {
                             verification_status: "rejected",
                             expected_version: rep.version,
@@ -281,7 +300,7 @@ export function ResponderWorkspace({
                       }
                       className="min-h-[46px] text-xs"
                     >
-                      Reject
+                      Not Found
                     </SecondaryButton>
                   </div>
                 </div>
@@ -293,10 +312,10 @@ export function ResponderWorkspace({
         <section className="rounded-2xl border border-canvas-border bg-white p-5 shadow-instrument">
           <div className="flex items-center gap-2">
             <Package className="h-5 w-5 text-sepal-ink" />
-            <h2 className="text-base font-semibold text-ink-primary">Quick Village Stock Log</h2>
+            <h2 className="text-base font-semibold text-ink-primary">Update Village Stock</h2>
           </div>
           <p className="mt-1 text-xs text-ink-secondary">
-            Record physically counted survival supplies to keep burn-rate runways accurate.
+            Enter actual food, water, heating fuel, or medicine available in the village.
           </p>
           <form onSubmit={handleStockSubmit} className="mt-4 space-y-3">
             <select
@@ -316,10 +335,10 @@ export function ResponderWorkspace({
                 onChange={(e) => setStockCategory(e.target.value)}
                 className="min-h-[48px] rounded-xl border border-canvas-border bg-white px-3 text-sm"
               >
-                <option value="food">Food (kg)</option>
-                <option value="drinking_water">Water (liters)</option>
-                <option value="heating_fuel">Heating Fuel (kWh)</option>
-                <option value="essential_medicine">Medicine (patient-days)</option>
+                <option value="food">Food / Ration (kg)</option>
+                <option value="drinking_water">Drinking Water (liters)</option>
+                <option value="heating_fuel">Heating Fuel (litres / units)</option>
+                <option value="essential_medicine">Medicine (days of supply)</option>
               </select>
               <input
                 type="number"
@@ -330,8 +349,21 @@ export function ResponderWorkspace({
                 className="min-h-[48px] rounded-xl border border-canvas-border bg-white px-3 text-sm font-mono tabular-nums"
               />
             </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-ink-muted">Quick set:</span>
+              {[100, 250, 500, 1000].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setStockQty(String(preset))}
+                  className="btn-press min-h-[34px] rounded-lg border border-canvas-border bg-canvas-ground px-2.5 text-xs font-semibold text-ink-primary hover:bg-sepal-soft"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
             <PrimaryButton type="submit" disabled={busy} className="min-h-[48px] w-full">
-              Save Verified Stock Count
+              Save Village Stock
             </PrimaryButton>
           </form>
         </section>

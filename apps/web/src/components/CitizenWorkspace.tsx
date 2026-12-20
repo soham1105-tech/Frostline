@@ -5,16 +5,24 @@ import {
   Camera,
   CheckCircle2,
   CloudOff,
+  CloudSnow,
+  Droplets,
+  Flame,
+  HeartPulse,
   PhoneCall,
   Radio,
   RefreshCw,
+  Route,
   Send,
   ThumbsDown,
   ThumbsUp,
+  Utensils,
   Volume2,
   VolumeX,
+  Wrench,
 } from "lucide-react";
 import { CitizenVisualSnapPanel } from "@/components/CitizenVisualSnapPanel";
+import { HimalayanMap } from "@/components/HimalayanMap";
 import { OfflinePackPanel } from "@/components/OfflinePackPanel";
 import { PrimaryButton, SecondaryButton, TopographicBackdrop } from "@/components/ui/Primitives";
 import { VoiceMicButton } from "@/components/ui/VoiceMicButton";
@@ -22,13 +30,19 @@ import { isSpeechSynthesisSupported, speakText, stopSpeaking } from "@/lib/voice
 import {
   ApiClientError,
   fetchCitizenWarnings,
+  fetchDistrictWeather,
+  fetchNetworkGeoJson,
+  fetchPasses,
   fetchSettlements,
   listCommunityReports,
   submitCommunityReport,
   validateCommunityReport,
   type CitizenWarningItem,
   type CommunityReportItem,
+  type DistrictNetworkGeoJson,
+  type MountainPassItem,
   type SettlementItem,
+  type WeatherLatestItem,
 } from "@/lib/api";
 import {
   OfflineStorageExhaustedError,
@@ -49,37 +63,37 @@ function deliveryStageBadge(stage: DeliveryStage): { label: string; className: s
   switch (stage) {
     case "acknowledged":
       return {
-        label: "Acknowledged",
+        label: "Seen by Team",
         className: "bg-signal-verifiedBg text-signal-verified",
       };
     case "server_received":
       return {
-        label: "Server Received",
+        label: "Sent",
         className: "bg-sepal-soft text-sepal-ink",
       };
     case "synchronising":
       return {
-        label: "Synchronising",
+        label: "Sending...",
         className: "bg-sky-50 text-sky-900",
       };
     case "permanent_failure":
       return {
-        label: "Permanent Error",
+        label: "Could Not Send",
         className: "bg-signal-criticalBg text-signal-critical",
       };
     case "conflict":
       return {
-        label: "Conflict",
+        label: "Needs Retry",
         className: "bg-signal-criticalBg text-signal-critical",
       };
     case "local_only":
       return {
-        label: "Local Only",
+        label: "Saved on Phone",
         className: "bg-signal-amberBg text-signal-amber",
       };
     default:
       return {
-        label: "Queued",
+        label: "Waiting for Signal",
         className: "bg-signal-amberBg text-signal-amber",
       };
   }
@@ -90,31 +104,52 @@ interface CitizenWorkspaceProps {
   userId: string;
   districtCode: string;
   activeTab: "warnings" | "report" | "myReports";
+  liveTick?: number;
   onChangeTab: (tab: "warnings" | "report" | "myReports") => void;
 }
 
-const REPORT_CATEGORIES = [
-  "blocked_road",
-  "snowfall_hazard",
-  "infrastructure_damage",
-  "food_shortage",
-  "water_shortage",
-  "fuel_shortage",
-  "medicine_shortage",
-  "emergency_assistance",
+const REPORT_CATEGORY_TILES = [
+  { id: "blocked_road", icon: Route },
+  { id: "snowfall_hazard", icon: CloudSnow },
+  { id: "food_shortage", icon: Utensils },
+  { id: "water_shortage", icon: Droplets },
+  { id: "fuel_shortage", icon: Flame },
+  { id: "medicine_shortage", icon: HeartPulse },
+  { id: "infrastructure_damage", icon: Wrench },
+  { id: "emergency_assistance", icon: PhoneCall },
 ] as const;
+
+function passStatusStyle(
+  status: string,
+  t: (key: string) => string
+): { label: string; badge: string } {
+  if (status === "open") {
+    return { label: t("citizen.roadOpen"), badge: "border-emerald-300 bg-emerald-50 text-emerald-900" };
+  }
+  if (status === "closed") {
+    return { label: t("citizen.roadClosed"), badge: "border-red-300 bg-red-50 text-red-900" };
+  }
+  if (status === "restricted") {
+    return { label: t("citizen.roadCaution"), badge: "border-amber-300 bg-amber-50 text-amber-950" };
+  }
+  return { label: t("citizen.roadChecking"), badge: "border-canvas-border bg-canvas-ground text-ink-secondary" };
+}
 
 export function CitizenWorkspace({
   accessToken,
   userId,
   districtCode,
   activeTab,
+  liveTick = 0,
   onChangeTab,
 }: CitizenWorkspaceProps) {
   const { t, i18n } = useTranslation();
   const [speakingWarningId, setSpeakingWarningId] = useState<string | null>(null);
   const ttsSupported = isSpeechSynthesisSupported();
   const [settlements, setSettlements] = useState<SettlementItem[]>([]);
+  const [passes, setPasses] = useState<MountainPassItem[]>([]);
+  const [geojson, setGeojson] = useState<DistrictNetworkGeoJson | null>(null);
+  const [weather, setWeather] = useState<WeatherLatestItem[]>([]);
   const [warnings, setWarnings] = useState<CitizenWarningItem[]>([]);
   const [warningsCachedAt, setWarningsCachedAt] = useState<string | null>(null);
   const [reports, setReports] = useState<CommunityReportItem[]>([]);
@@ -135,34 +170,51 @@ export function CitizenWorkspace({
 
   const loadRemoteOrCache = useCallback(async () => {
     try {
-      const [sRes, wRes, rRes] = await Promise.all([
+      const [sRes, pRes, wRes, rRes, gjRes, wxRes] = await Promise.all([
         fetchSettlements(districtCode),
+        fetchPasses(districtCode),
         fetchCitizenWarnings(accessToken, districtCode),
         listCommunityReports(accessToken, districtCode, false),
+        fetchNetworkGeoJson(districtCode).catch(() => null),
+        fetchDistrictWeather(districtCode)
+          .then((r) => r.items)
+          .catch(() => []),
       ]);
       setSettlements(sRes.items);
+      setPasses(pRes.items);
       setWarnings(wRes.items);
       setWarningsCachedAt(null);
       setReports(rRes);
+      if (gjRes) setGeojson(gjRes);
+      setWeather(wxRes);
       await reconcileOutboxAcknowledgements(rRes);
       await refreshOutbox();
       await Promise.all([
         writeOfflineCache(`settlements:${districtCode}`, sRes.items),
+        writeOfflineCache(`passes:${districtCode}`, pRes.items),
         writeOfflineCache(`warnings:${districtCode}`, wRes.items),
         writeOfflineCache(`reports:${districtCode}`, rRes),
+        ...(gjRes ? [writeOfflineCache(`geojson:${districtCode}`, gjRes)] : []),
+        writeOfflineCache(`weather:${districtCode}`, wxRes),
       ]);
     } catch {
-      const [cs, cw, cr] = await Promise.all([
+      const [cs, cp, cw, cr, cgj, cwx] = await Promise.all([
         readOfflineCache<SettlementItem[]>(`settlements:${districtCode}`),
+        readOfflineCache<MountainPassItem[]>(`passes:${districtCode}`),
         readOfflineCache<CitizenWarningItem[]>(`warnings:${districtCode}`),
         readOfflineCache<CommunityReportItem[]>(`reports:${districtCode}`),
+        readOfflineCache<DistrictNetworkGeoJson>(`geojson:${districtCode}`),
+        readOfflineCache<WeatherLatestItem[]>(`weather:${districtCode}`),
       ]);
       if (cs) setSettlements(cs.data);
+      if (cp) setPasses(cp.data);
       if (cw) {
         setWarnings(cw.data);
         setWarningsCachedAt(cw.cachedAt);
       }
       if (cr) setReports(cr.data);
+      if (cgj) setGeojson(cgj.data);
+      if (cwx) setWeather(cwx.data);
     }
   }, [accessToken, districtCode, refreshOutbox]);
 
@@ -217,6 +269,13 @@ export function CitizenWorkspace({
       stopSpeaking();
     };
   }, [loadRemoteOrCache, refreshOutbox, runSync]);
+
+  // Real-time refresh whenever a live district update arrives
+  useEffect(() => {
+    if (liveTick > 0) {
+      void loadRemoteOrCache();
+    }
+  }, [liveTick, loadRemoteOrCache]);
 
   function toggleReadWarning(warningId: string, textToRead: string) {
     if (speakingWarningId === warningId) {
@@ -289,16 +348,16 @@ export function CitizenWorkspace({
       if (res.submitted > 0) {
         await loadRemoteOrCache();
         setSubmitMessage(
-          "Server received your report (awaiting control centre acknowledgement under My Reports)."
+          "Your report has been sent. You can check updates under My Reports."
         );
       } else {
         setSubmitMessage(
-          "Saved locally on this phone (NOT yet received by server). It will retry automatically."
+          "Saved safely on your phone (not sent yet). It will be sent automatically once network returns."
         );
       }
     } else {
       setSubmitMessage(
-        "LOCAL ONLY — saved on this phone (NOT delivered to control room yet). Auto-syncs when signal returns."
+        "Saved on your phone only (no internet right now). It will be sent automatically once signal returns."
       );
     }
   }
@@ -330,7 +389,7 @@ export function CitizenWorkspace({
                   {t("citizen.queueHeading")} ({pendingCount} waiting)
                 </p>
                 <p className="text-xs text-ink-secondary">
-                  Safe on this phone — syncs automatically with no duplicates.
+                  Saved safely on your phone — will send automatically when network returns.
                 </p>
               </div>
             </div>
@@ -443,6 +502,83 @@ export function CitizenWorkspace({
             </div>
           </section>
 
+          {/* 1-Tap Emergency Helplines (Always Accessible Even Without Internet) */}
+          <section className="rounded-2xl border border-canvas-border bg-white p-4 shadow-instrument sm:p-5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-ink-primary">
+                {t("citizen.helplinesTitle")}
+              </h2>
+              <span className="text-[11px] font-medium text-ink-muted">
+                {t("citizen.tapToCall")}
+              </span>
+            </div>
+            <div className="mt-3 grid grid-cols-3 gap-2">
+              {[
+                { num: "112", label: t("citizen.helplineEmergency") },
+                { num: "1077", label: t("citizen.helplineDistrict") },
+                { num: "108", label: t("citizen.helplineAmbulance") },
+              ].map((h) => (
+                <a
+                  key={h.num}
+                  href={`tel:${h.num}`}
+                  className="btn-press flex min-h-[58px] flex-col items-center justify-center rounded-xl border border-canvas-border bg-canvas-ground px-2 py-2 text-center hover:border-[#0D0F0E] hover:bg-sepal-soft/50"
+                >
+                  <span className="font-mono text-base font-bold text-ink-primary">{h.num}</span>
+                  <span className="text-[11px] font-medium text-ink-secondary">{h.label}</span>
+                </a>
+              ))}
+            </div>
+          </section>
+
+          {/* Live Mountain Road & Pass Status for Locals */}
+          {passes.length > 0 && (
+            <section className="rounded-2xl border border-canvas-border bg-white p-5 shadow-instrument sm:p-6">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-base font-semibold text-ink-primary">
+                  <Route className="h-4 w-4 text-sepal-ink" />
+                  {t("citizen.liveRoadsTitle")}
+                </h2>
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800">
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-600" />
+                  {t("app.live")}
+                </span>
+              </div>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                {passes.map((mp) => {
+                  const st = passStatusStyle(mp.operational_status, t);
+                  return (
+                    <div
+                      key={mp.code}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-canvas-border bg-canvas-ground px-3.5 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-ink-primary">{mp.name}</p>
+                        <p className="text-[11px] text-ink-muted">{mp.highway_ref}</p>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${st.badge}`}
+                      >
+                        {st.label}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* Live Interactive Road, Weather & Village Map for Villagers */}
+          {geojson && (
+            <HimalayanMap
+              geojson={geojson}
+              isolation={[]}
+              weather={weather}
+              reports={reports}
+              liveTick={liveTick}
+              heightClass="h-[300px] sm:h-[360px]"
+            />
+          )}
+
           {/* Local Warnings List */}
           <OfflinePackPanel districtCode={districtCode} />
 
@@ -489,7 +625,7 @@ export function CitizenWorkspace({
                       </div>
                       <p className="mt-1 text-sm leading-relaxed text-ink-secondary">{w.guidance}</p>
                       <p className="mt-1.5 text-xs text-ink-muted">
-                        Updated {new Date(w.updated_at).toLocaleString()}
+                        {t("citizen.updated")} {new Date(w.updated_at).toLocaleString()}
                       </p>
                     </div>
                   </div>
@@ -522,7 +658,7 @@ export function CitizenWorkspace({
                 }`}
               >
                 <Camera className="h-3.5 w-3.5" />
-                Photo
+                {t("citizen.photoMode")}
               </button>
               <button
                 type="button"
@@ -534,7 +670,7 @@ export function CitizenWorkspace({
                 }`}
               >
                 <Radio className="h-3.5 w-3.5" />
-                Text
+                {t("citizen.textMode")}
               </button>
             </div>
           </div>
@@ -549,28 +685,42 @@ export function CitizenWorkspace({
             </div>
           ) : (
             <form onSubmit={handleReportSubmit} className="mt-6 space-y-5">
+            <div>
+              <span className="block text-sm font-semibold text-ink-primary">
+                1. {t("citizen.categoryLabel")}
+              </span>
+              <div
+                role="radiogroup"
+                aria-label={t("citizen.categoryLabel")}
+                className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4"
+              >
+                {REPORT_CATEGORY_TILES.map(({ id, icon: TileIcon }) => {
+                  const active = category === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => setCategory(id)}
+                      className={`btn-press flex min-h-[68px] flex-col items-center justify-center gap-1.5 rounded-2xl border p-2.5 text-center text-xs font-semibold transition-colors ${
+                        active
+                          ? "border-[#0D0F0E] bg-[#0D0F0E] text-white"
+                          : "border-canvas-border bg-canvas-ground text-ink-primary hover:bg-sepal-soft"
+                      }`}
+                    >
+                      <TileIcon className="h-4 w-4 shrink-0" />
+                      <span className="leading-tight">{t(`categories.${id}`)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="citizen-category" className="block text-sm font-semibold text-ink-primary">
-                  {t("citizen.categoryLabel")}
-                </label>
-                <select
-                  id="citizen-category"
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="mt-1.5 min-h-[48px] w-full rounded-xl border border-canvas-border bg-white px-3.5 text-sm text-ink-primary"
-                >
-                  {REPORT_CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {t(`categories.${cat}`)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
                 <label htmlFor="citizen-village" className="block text-sm font-semibold text-ink-primary">
-                  {t("citizen.villageLabel")}
+                  2. {t("citizen.villageLabel")}
                 </label>
                 <select
                   id="citizen-village"
@@ -585,27 +735,34 @@ export function CitizenWorkspace({
                   ))}
                 </select>
               </div>
-            </div>
 
-            <div>
-              <span className="block text-sm font-semibold text-ink-primary">
-                {t("citizen.severityLabel")}
-              </span>
-              <div className="mt-1.5 grid grid-cols-4 gap-2">
-                {(["low", "medium", "high", "critical"] as const).map((lvl) => (
-                  <button
-                    key={lvl}
-                    type="button"
-                    onClick={() => setSeverity(lvl)}
-                    className={`btn-press min-h-[46px] rounded-xl border text-xs font-semibold capitalize ${
-                      severity === lvl
-                        ? "border-[#0D0F0E] bg-[#0D0F0E] text-white"
-                        : "border-canvas-border bg-canvas-ground text-ink-primary hover:bg-sepal-soft"
-                    }`}
-                  >
-                    {lvl}
-                  </button>
-                ))}
+              <div>
+                <span className="block text-sm font-semibold text-ink-primary">
+                  3. {t("citizen.severityLabel")}
+                </span>
+                <div className="mt-1.5 grid grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      { id: "low", label: "Low" },
+                      { id: "medium", label: "Medium" },
+                      { id: "high", label: "Urgent" },
+                      { id: "critical", label: "SOS" },
+                    ] as const
+                  ).map((lvl) => (
+                    <button
+                      key={lvl.id}
+                      type="button"
+                      onClick={() => setSeverity(lvl.id)}
+                      className={`btn-press min-h-[48px] rounded-xl border text-xs font-semibold ${
+                        severity === lvl.id
+                          ? "border-[#0D0F0E] bg-[#0D0F0E] text-white"
+                          : "border-canvas-border bg-canvas-ground text-ink-primary hover:bg-sepal-soft"
+                      }`}
+                    >
+                      {lvl.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -676,23 +833,24 @@ export function CitizenWorkspace({
       {activeTab === "myReports" && (
         <section className="rounded-2xl border border-canvas-border bg-white shadow-instrument">
           <div className="border-b border-canvas-border px-5 py-4">
-            <h2 className="text-base font-semibold text-ink-primary">Community & My Reports</h2>
-            <p className="mt-0.5 text-xs text-ink-secondary">
-              Community reports stay clearly marked until verified by a local field officer.
-            </p>
+            <h2 className="text-base font-semibold text-ink-primary">
+              {t("citizen.myReportsTitle")}
+            </h2>
+            <p className="mt-0.5 text-xs text-ink-secondary">{t("citizen.myReportsSub")}</p>
           </div>
           {reports.length === 0 ? (
-            <div className="p-6 text-sm text-ink-secondary">
-              No community reports submitted yet for this area.
-            </div>
+            <div className="p-6 text-sm text-ink-secondary">{t("citizen.noReports")}</div>
           ) : (
             <div className="divide-y divide-canvas-border">
-              {reports.map((rep) => (
+              {reports.map((rep) => {
+                const villageName = settlements.find((s) => s.code === rep.settlement_code)?.name;
+                return (
                 <article key={rep.id} className="p-5">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-semibold text-ink-primary">{rep.title}</h3>
                       <p className="mt-0.5 text-xs text-ink-muted">
+                        {villageName ? `${villageName} · ` : ""}
                         {t(`categories.${rep.category}`)} ·{" "}
                         {new Date(rep.created_at).toLocaleString()}
                       </p>
@@ -716,9 +874,42 @@ export function CitizenWorkspace({
                     </span>
                   </div>
                   <p className="mt-2 text-sm leading-relaxed text-ink-secondary">{rep.description}</p>
+                  {/* Simple 3-Step Visual Progress Tracker */}
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-800">
+                      {t("citizen.stepSent")}
+                    </span>
+                    <span className="text-ink-muted">→</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 ${
+                        rep.verification_status === "unverified"
+                          ? "bg-amber-50 text-amber-900"
+                          : "bg-emerald-50 text-emerald-800"
+                      }`}
+                    >
+                      {t("citizen.stepChecking")}
+                    </span>
+                    <span className="text-ink-muted">→</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 ${
+                        rep.verification_status === "responder_verified"
+                          ? "bg-emerald-50 text-emerald-800"
+                          : rep.verification_status === "rejected"
+                            ? "bg-red-50 text-red-800"
+                            : "bg-canvas-ground text-ink-muted"
+                      }`}
+                    >
+                      {rep.verification_status === "rejected"
+                        ? t("citizen.stepClosed")
+                        : t("citizen.stepConfirmed")}
+                    </span>
+                  </div>
                   {rep.verification_notes && (
                     <p className="mt-2.5 rounded-lg bg-sepal-soft px-3 py-2 text-xs font-medium text-sepal-ink">
-                      Field officer note: {rep.verification_notes}
+                      Field officer note:{" "}
+                      {rep.verification_notes
+                        .replace("Verified by commander in Command Centre.", "Confirmed by District Control Room.")
+                        .replace("Verified by field_responder in Command Centre.", "Confirmed by local Field Officer.")}
                     </p>
                   )}
                   {rep.reporter_user_id !== userId && (
@@ -729,7 +920,7 @@ export function CitizenWorkspace({
                         className="px-3.5 text-xs"
                       >
                         <ThumbsUp className="h-3.5 w-3.5" />
-                        Confirm ({rep.confirm_count})
+                        {t("citizen.confirmVote")} ({rep.confirm_count})
                       </SecondaryButton>
                       <SecondaryButton
                         type="button"
@@ -737,12 +928,13 @@ export function CitizenWorkspace({
                         className="px-3.5 text-xs text-ink-secondary"
                       >
                         <ThumbsDown className="h-3.5 w-3.5" />
-                        Dispute ({rep.deny_count})
+                        {t("citizen.denyVote")} ({rep.deny_count})
                       </SecondaryButton>
                     </div>
                   )}
                 </article>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>

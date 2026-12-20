@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import boto3
+from botocore.config import Config as BotoConfig
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import status
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -187,7 +188,13 @@ def _resolve_media_root() -> Path:
 
 
 def _create_s3_client(region_name: str) -> Any:
-    return boto3.client("s3", region_name=region_name)
+    settings = get_settings()
+    kwargs: dict[str, Any] = {"region_name": region_name}
+    if settings.aws_endpoint_url:
+        kwargs["endpoint_url"] = settings.aws_endpoint_url
+        # LocalStack and S3-compatible local gateways reliably require path-style addressing
+        kwargs["config"] = BotoConfig(s3={"addressing_style": "path"})
+    return boto3.client("s3", **kwargs)
 
 
 def _put_s3_object(

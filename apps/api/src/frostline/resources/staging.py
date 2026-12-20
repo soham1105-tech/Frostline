@@ -36,8 +36,7 @@ PRIORITY_WEIGHTS: dict[str, float] = {
 }
 
 HUMAN_APPROVAL_NOTICE = (
-    "Deterministic planning recommendation only; NOT an official dispatch, requisition, "
-    "or road-clearance order. All deployments require human incident command approval."
+    "Suggestion only — requires human officer approval before sending supplies or teams."
 )
 
 

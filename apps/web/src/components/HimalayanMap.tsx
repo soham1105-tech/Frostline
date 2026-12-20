@@ -1,23 +1,59 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
+import { CloudRain, LocateFixed, Layers } from "lucide-react";
 import type {
   BlockedRoadDetectionItem,
   CommunityReportItem,
   DistrictNetworkGeoJson,
   IsolationItem,
   SettlementGeospatialRiskItem,
+  WeatherLatestItem,
 } from "@/lib/api";
+
+type BasemapId = "topo" | "satellite" | "contours" | "street";
+
+const BASEMAP_CONFIG: Record<
+  BasemapId,
+  { label: string; url: string; attribution: string; maxZoom: number }
+> = {
+  topo: {
+    label: "Terrain",
+    url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+    attribution: "Tiles &copy; Esri, Garmin, USGS, NPS &copy; OpenStreetMap contributors",
+    maxZoom: 17,
+  },
+  satellite: {
+    label: "Satellite",
+    url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    attribution: "Imagery &copy; Esri, Maxar, Earthstar Geographics",
+    maxZoom: 17,
+  },
+  contours: {
+    label: "Hills",
+    url: "https://tile.opentopomap.org/{z}/{x}/{y}.png",
+    attribution: "&copy; OpenStreetMap contributors, SRTM | Map style &copy; OpenTopoMap (CC-BY-SA)",
+    maxZoom: 16,
+  },
+  street: {
+    label: "Roads",
+    url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    attribution: "&copy; OpenStreetMap contributors",
+    maxZoom: 19,
+  },
+};
 
 interface HimalayanMapProps {
   geojson: DistrictNetworkGeoJson | null;
   isolation: IsolationItem[];
   reports: CommunityReportItem[];
+  weather?: WeatherLatestItem[];
   riskZones?: SettlementGeospatialRiskItem[];
   blockedRoads?: BlockedRoadDetectionItem[];
   highlightedRouteSegments?: { primary: string[]; alternative: string[] } | null;
   showRiskHalos?: boolean;
   selectedSettlementCode?: string | null;
   onSelectSettlement?: (code: string) => void;
+  liveTick?: number;
   heightClass?: string;
 }
 
@@ -56,20 +92,44 @@ function corridorStroke(status?: string): string {
   }
 }
 
-function settlementMarkerIcon(name: string, score: number | null, band: string | undefined, selected: boolean): L.DivIcon {
+function friendlyCorridorLabel(status?: string): string {
+  switch (status) {
+    case "closed":
+      return "Closed";
+    case "restricted":
+      return "Caution";
+    case "open":
+      return "Open";
+    default:
+      return "Checking";
+  }
+}
+
+function settlementMarkerIcon(
+  name: string,
+  score: number | null,
+  band: string | undefined,
+  tempC: number | null,
+  selected: boolean
+): L.DivIcon {
   const bg = riskFill(band);
   const ring = selected ? "box-shadow:0 0 0 3px #0D0F0E;" : "box-shadow:0 2px 5px rgba(20,23,21,0.22);";
-  const label = score !== null ? Math.round(score) : "–";
+  const badgeText =
+    score !== null
+      ? String(Math.round(score))
+      : tempC !== null
+        ? `${Math.round(tempC)}°`
+        : "●";
   const labelStyle = selected
     ? "background:#0D0F0E;color:#FFFFFF;border:1px solid #0D0F0E;"
-    : "background:rgba(255,255,255,0.94);color:#141715;border:1px solid #E2E0D8;";
+    : "background:rgba(255,255,255,0.95);color:#141715;border:1px solid #E2E0D8;";
   const safeName = escapeHtml(name);
   return L.divIcon({
     className: "frostline-map-marker",
     iconSize: [28, 28],
     iconAnchor: [14, 14],
     html: `<div style="display:flex;flex-direction:column;align-items:center;">
-      <div style="width:24px;height:24px;border-radius:999px;background:${bg};color:#FFFFFF;border:2px solid #FFFFFF;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;${ring}">${label}</div>
+      <div style="width:24px;height:24px;border-radius:999px;background:${bg};color:#FFFFFF;border:2px solid #FFFFFF;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:9.5px;font-weight:700;${ring}">${escapeHtml(badgeText)}</div>
       <span style="margin-top:2px;padding:0px 5px;border-radius:4px;${labelStyle}font-size:9.5px;font-weight:600;line-height:15px;white-space:nowrap;">${safeName}</span>
     </div>`,
   });
@@ -78,7 +138,7 @@ function settlementMarkerIcon(name: string, score: number | null, band: string |
 function passMarkerIcon(name: string, elevation: number, status: string, isTunnel: boolean): L.DivIcon {
   const stroke = corridorStroke(status);
   const symbol = isTunnel ? "T" : "▲";
-  const safeTitle = escapeHtml(`${name} (${elevation}m) — ${status}`);
+  const safeTitle = escapeHtml(`${name} (${elevation}m) — ${friendlyCorridorLabel(status)}`);
   return L.divIcon({
     className: "frostline-map-marker",
     iconSize: [24, 24],
@@ -103,19 +163,43 @@ export function HimalayanMap({
   geojson,
   isolation,
   reports,
+  weather = [],
   riskZones = [],
   blockedRoads = [],
   highlightedRouteSegments = null,
   showRiskHalos = true,
   selectedSettlementCode,
   onSelectSettlement,
+  liveTick = 0,
   heightClass = "h-[360px] sm:h-[480px] lg:h-[540px]",
 }: HimalayanMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const baseLayerRef = useRef<L.TileLayer | null>(null);
+  const radarLayerRef = useRef<L.TileLayer | null>(null);
+  const userLocationLayerRef = useRef<L.LayerGroup | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
   const boundsRef = useRef<L.LatLngBounds | null>(null);
+  const hasFittedRef = useRef(false);
 
+  const [basemap, setBasemap] = useState<BasemapId>("topo");
+  const [radarEnabled, setRadarEnabled] = useState(false);
+  const [radarNote, setRadarNote] = useState<string | null>(null);
+  const [gpsStatus, setGpsStatus] = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<string>(() =>
+    new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+  );
+
+  // Track real-time refresh timestamp whenever live SSE updates arrive
+  useEffect(() => {
+    if (liveTick > 0 || geojson || reports.length > 0) {
+      setLastUpdated(
+        new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+      );
+    }
+  }, [liveTick, geojson, reports]);
+
+  // Initialise Leaflet map once with free, zero-API-key Esri World Topographic tiles
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
     const map = L.map(containerRef.current, {
@@ -124,39 +208,15 @@ export function HimalayanMap({
       zoomControl: true,
     });
 
-    // Sunlight-readable, no-API-key-required Himalayan topographic & street basemaps
-    const topoLayer = L.tileLayer(
-      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
-      {
-        attribution: "Tiles &copy; Esri, Garmin, USGS, NPS &copy; OpenStreetMap contributors",
-        maxZoom: 17,
-      }
-    );
-    const osmLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "&copy; OpenStreetMap contributors",
-      maxZoom: 19,
-    });
-
-    const baseLayers: Record<string, L.TileLayer> = {
-      "Topographic": topoLayer,
-      "OpenStreetMap": osmLayer,
-    };
-
-    const cartoKey = import.meta.env.VITE_CARTO_API_KEY as string | undefined;
-    if (cartoKey) {
-      baseLayers["CARTO Voyager"] = L.tileLayer(
-        `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?api_key=${encodeURIComponent(cartoKey)}`,
-        {
-          attribution: "&copy; OpenStreetMap &copy; CARTO",
-          maxZoom: 18,
-        }
-      );
-    }
-
-    topoLayer.addTo(map);
-    L.control.layers(baseLayers, undefined, { position: "topright", collapsed: true }).addTo(map);
+    const initialCfg = BASEMAP_CONFIG.topo;
+    const initialTile = L.tileLayer(initialCfg.url, {
+      attribution: initialCfg.attribution,
+      maxZoom: initialCfg.maxZoom,
+    }).addTo(map);
+    baseLayerRef.current = initialTile;
 
     layerGroupRef.current = L.layerGroup().addTo(map);
+    userLocationLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
 
     const ro =
@@ -174,11 +234,130 @@ export function HimalayanMap({
       ro?.disconnect();
       map.remove();
       mapRef.current = null;
+      baseLayerRef.current = null;
+      radarLayerRef.current = null;
+      userLocationLayerRef.current = null;
       layerGroupRef.current = null;
     };
   }, []);
 
-  const hasFittedRef = useRef(false);
+  // Switch free basemap cleanly without recreating the map
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const cfg = BASEMAP_CONFIG[basemap];
+    if (baseLayerRef.current) {
+      map.removeLayer(baseLayerRef.current);
+    }
+    baseLayerRef.current = L.tileLayer(cfg.url, {
+      attribution: cfg.attribution,
+      maxZoom: cfg.maxZoom,
+    }).addTo(map);
+    baseLayerRef.current.bringToBack();
+  }, [basemap]);
+
+  // Optional 100% free RainViewer real-time precipitation radar overlay (no API key required)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (!radarEnabled) {
+      if (radarLayerRef.current) {
+        map.removeLayer(radarLayerRef.current);
+        radarLayerRef.current = null;
+      }
+      setRadarNote(null);
+      return;
+    }
+
+    let cancelled = false;
+    setRadarNote("Loading rain & snow...");
+    fetch("https://api.rainviewer.com/public/weather-maps.json")
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json() as Promise<{
+          host?: string;
+          radar?: { past?: Array<{ time: number; path: string }> };
+        }>;
+      })
+      .then((data) => {
+        if (cancelled || !mapRef.current) return;
+        const past = data.radar?.past ?? [];
+        const latest = past[past.length - 1];
+        const host = data.host ?? "https://tilecache.rainviewer.com";
+        if (!latest?.path) {
+          setRadarNote("Rain & snow map temporarily unavailable");
+          return;
+        }
+        if (radarLayerRef.current) {
+          mapRef.current.removeLayer(radarLayerRef.current);
+        }
+        radarLayerRef.current = L.tileLayer(
+          `${host}${latest.path}/256/{z}/{x}/{y}/2/1_1.png`,
+          {
+            opacity: 0.55,
+            maxZoom: 12,
+            attribution: "Rain & Snow &copy; RainViewer",
+          }
+        ).addTo(mapRef.current);
+        const radarTime = new Date(latest.time * 1000).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        setRadarNote(`Rain & snow · ${radarTime}`);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRadarNote("Needs internet for rain & snow layer");
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [radarEnabled]);
+
+  function handleLocateMe() {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      setGpsStatus("Location is not available on this device");
+      return;
+    }
+    setGpsStatus("Finding your location...");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const map = mapRef.current;
+        const locGroup = userLocationLayerRef.current;
+        if (!map || !locGroup) return;
+        const { latitude, longitude, accuracy } = pos.coords;
+        locGroup.clearLayers();
+        L.circle([latitude, longitude], {
+          radius: Math.max(accuracy, 30),
+          color: "#1D4ED8",
+          weight: 1.5,
+          fillColor: "#3B82F6",
+          fillOpacity: 0.16,
+        }).addTo(locGroup);
+        L.circleMarker([latitude, longitude], {
+          radius: 7,
+          color: "#FFFFFF",
+          weight: 2.5,
+          fillColor: "#1D4ED8",
+          fillOpacity: 1,
+        })
+          .bindPopup(
+            `<strong>Your Location</strong><br/>Within ${Math.round(accuracy)} m`
+          )
+          .addTo(locGroup)
+          .openPopup();
+        map.setView([latitude, longitude], Math.max(map.getZoom(), 11));
+        setGpsStatus(`Within ${Math.round(accuracy)}m`);
+      },
+      () => {
+        setGpsStatus("Location permission denied");
+      },
+      { enableHighAccuracy: true, timeout: 10_000 }
+    );
+  }
 
   useEffect(() => {
     const group = layerGroupRef.current;
@@ -187,6 +366,7 @@ export function HimalayanMap({
     group.clearLayers();
 
     const isoByCode = new Map(isolation.map((i) => [i.settlement_code, i]));
+    const wxByCode = new Map(weather.map((w) => [w.settlement_code, w]));
     const suspectedBlockSet = new Set(
       blockedRoads
         .filter((b) => b.detection_state === "suspected_blocked_unverified")
@@ -209,10 +389,10 @@ export function HimalayanMap({
           interactive: true,
         })
           .bindPopup(
-            `<strong>${escapeHtml(zone.settlement_name)} Risk Zone</strong><br/>` +
-              `Composite Geospatial Risk: <b>${escapeHtml(zone.composite_geospatial_risk_score)}/100 (${escapeHtml(zone.risk_band)})</b><br/>` +
-              `Evacuation: <b>${escapeHtml(zone.evacuation_feasibility.replaceAll("_", " "))}</b><br/>` +
-              `Exposed population: ${zone.exposed_population !== null ? escapeHtml(`${zone.exposed_population} (${zone.exposure_basis.replaceAll("_", " ")})`) : "Unrecorded"}`
+            `<strong>${escapeHtml(zone.settlement_name)} Risk Area</strong><br/>` +
+              `Risk score: <b>${escapeHtml(zone.composite_geospatial_risk_score)}/100 (${escapeHtml(zone.risk_band)})</b><br/>` +
+              `Evacuation route: <b>${escapeHtml(zone.evacuation_feasibility.replaceAll("_", " "))}</b><br/>` +
+              `People recorded: ${zone.exposed_population !== null ? escapeHtml(zone.exposed_population) : "Not entered yet"}`
           )
           .addTo(group);
       }
@@ -253,14 +433,14 @@ export function HimalayanMap({
             .bindPopup(
               `<strong>${escapeHtml(feat.properties.name)}</strong><br/>` +
                 `${escapeHtml(feat.properties.highway_ref)} · ${escapeHtml(feat.properties.length_km)} km<br/>` +
-                `Corridor status: <b>${escapeHtml(opStatus)}</b>` +
+                `Road status: <b>${escapeHtml(friendlyCorridorLabel(opStatus))}</b>` +
                 (isSuspectedBlocked
-                  ? `<br/><span style="color:#B45309;font-weight:600;">Suspected blockage reported (unverified)</span>`
+                  ? `<br/><span style="color:#B45309;font-weight:600;">Reported blocked (waiting for officer check)</span>`
                   : "") +
                 (isPrimaryRoute
-                  ? `<br/><span style="color:#0D0F0E;font-weight:600;">Active primary evacuation corridor</span>`
+                  ? `<br/><span style="color:#0D0F0E;font-weight:600;">Primary safe evacuation route</span>`
                   : isAltRoute
-                    ? `<br/><span style="color:#1D4ED8;font-weight:600;">Alternative evacuation detour</span>`
+                    ? `<br/><span style="color:#1D4ED8;font-weight:600;">Alternative safe detour</span>`
                     : "")
             )
             .addTo(group);
@@ -280,7 +460,7 @@ export function HimalayanMap({
           })
             .bindPopup(
               `<strong>${escapeHtml(feat.properties.name)}</strong> (${escapeHtml(feat.properties.elevation_m)} m)<br/>` +
-                `${escapeHtml(feat.properties.highway_ref)} · Status: <b>${escapeHtml(opStatus)}</b>`
+                `${escapeHtml(feat.properties.highway_ref)} · Status: <b>${escapeHtml(friendlyCorridorLabel(opStatus))}</b>`
             )
             .addTo(group);
         } else if (layer === "settlement" && feat.geometry.type === "Point") {
@@ -289,21 +469,27 @@ export function HimalayanMap({
           const code = String(feat.properties.code);
           const name = String(feat.properties.name);
           const iso = isoByCode.get(code);
+          const wx = wxByCode.get(code)?.latest_snapshot ?? null;
           const isSelected = selectedSettlementCode === code;
+          const weatherHtml = wx
+            ? `<br/>Live weather: <b>${wx.temperature_c.toFixed(1)}°C</b> · Snow ${wx.snowfall_cm.toFixed(1)} cm · Wind ${Math.round(wx.wind_speed_kmh)} km/h`
+            : "";
           const marker = L.marker([lat, lon], {
             icon: settlementMarkerIcon(
               name,
               iso ? iso.risk_score : null,
               iso?.risk_band,
+              wx ? wx.temperature_c : null,
               isSelected
             ),
             zIndexOffset: isSelected ? 500 : 200,
           }).bindPopup(
             `<strong>${escapeHtml(name)}</strong> · ${escapeHtml(feat.properties.elevation_m)} m<br/>` +
-              `${escapeHtml(feat.properties.valley)} Valley<br/>` +
+              `${escapeHtml(feat.properties.valley)} Valley` +
               (iso
-                ? `Isolation Risk: <b>${escapeHtml(iso.risk_score)}/100 (${escapeHtml(iso.risk_band)})</b><br/>Confidence: ${Math.round(iso.confidence * 100)}%`
-                : "Evaluation pending")
+                ? `<br/>Cut-off risk: <b>${escapeHtml(Math.round(iso.risk_score))}/100 (${escapeHtml(iso.risk_band)})</b>`
+                : "") +
+              weatherHtml
           );
           if (onSelectSettlement) {
             marker.on("click", () => onSelectSettlement(code));
@@ -330,13 +516,14 @@ export function HimalayanMap({
         icon: reportMarkerIcon(rep.verification_status === "responder_verified"),
       })
         .bindPopup(
-          `<strong>${escapeHtml(rep.title)}</strong><br/>${escapeHtml(rep.category.replace("_", " "))}<br/>Status: <b>${escapeHtml(rep.verification_status)}</b>`
+          `<strong>${escapeHtml(rep.title)}</strong><br/>${escapeHtml(rep.category.replaceAll("_", " "))}<br/>Status: <b>${escapeHtml(rep.verification_status === "responder_verified" ? "Confirmed by Officer" : "Waiting for Officer Check")}</b>`
         )
         .addTo(group);
     }
   }, [
     geojson,
     isolation,
+    weather,
     reports,
     riskZones,
     blockedRoads,
@@ -348,36 +535,92 @@ export function HimalayanMap({
 
   return (
     <div className="overflow-hidden rounded-2xl border border-canvas-border bg-white shadow-instrument">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-canvas-border bg-canvas-rail/70 px-4 py-2.5">
-        <div className="flex items-center gap-2">
-          <span className="h-2.5 w-2.5 rounded-full bg-sepal" aria-hidden="true" />
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-canvas-border bg-canvas-rail/70 px-3.5 py-2.5 sm:px-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-600" aria-hidden="true" />
           <span className="text-xs font-semibold text-ink-primary">
-            Lahaul-Spiti Topographic Corridor Map
+            Live Lahaul-Spiti Road &amp; Village Map
           </span>
-          <span className="hidden font-mono text-[11px] text-ink-muted sm:inline">
-            32.09°–32.91°N · 2,740–5,091m
-          </span>
+          <span className="font-mono text-[11px] text-ink-muted">· {lastUpdated}</span>
         </div>
-        <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium text-ink-secondary">
+
+        {/* 1-Click Free Real Basemap Switcher + Live Radar + Real GPS */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            role="group"
+            aria-label="Map style"
+            className="inline-flex items-center rounded-lg border border-canvas-border bg-white p-0.5"
+          >
+            <Layers className="mx-1.5 h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+            {(Object.keys(BASEMAP_CONFIG) as BasemapId[]).map((id) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setBasemap(id)}
+                className={`min-h-[30px] rounded-md px-2 text-[11px] font-semibold transition-colors ${
+                  basemap === id
+                    ? "bg-[#0D0F0E] text-white"
+                    : "text-ink-secondary hover:bg-canvas-ground hover:text-ink-primary"
+                }`}
+              >
+                {BASEMAP_CONFIG[id].label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setRadarEnabled((v) => !v)}
+            className={`inline-flex min-h-[32px] items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors ${
+              radarEnabled
+                ? "border-sky-600 bg-sky-50 text-sky-900"
+                : "border-canvas-border bg-white text-ink-secondary hover:bg-canvas-ground hover:text-ink-primary"
+            }`}
+          >
+            <CloudRain className="h-3.5 w-3.5" />
+            Rain &amp; Snow
+          </button>
+
+          <button
+            type="button"
+            onClick={handleLocateMe}
+            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-canvas-border bg-white px-2.5 text-[11px] font-semibold text-ink-secondary hover:bg-canvas-ground hover:text-ink-primary"
+          >
+            <LocateFixed className="h-3.5 w-3.5" />
+            My Location
+          </button>
+        </div>
+      </div>
+
+      {/* Compact Legend & Live Overlay Status */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-canvas-border bg-white px-3.5 py-1.5 text-[11px] font-medium text-ink-secondary sm:px-4">
+        <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full bg-[#B42318]" /> Critical / Closed
+            <span className="h-2.5 w-2.5 rounded-full bg-[#B42318]" /> Closed / High Risk
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full bg-[#C2410C]" /> High / Restricted
+            <span className="h-2.5 w-2.5 rounded-full bg-[#C2410C]" /> Caution / At Risk
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full bg-[#404334]" /> Low Risk
+            <span className="h-2.5 w-2.5 rounded-full bg-[#166534]" /> Open Road
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="inline-block h-2.5 w-2.5 rotate-45 border border-sepal bg-white" /> Pass
           </span>
           {highlightedRouteSegments && highlightedRouteSegments.primary.length > 0 && (
             <span className="inline-flex items-center gap-1">
-              <span className="inline-block h-1 w-4 rounded bg-[#0D0F0E]" /> Evac Route
+              <span className="inline-block h-1 w-4 rounded bg-[#0D0F0E]" /> Safe Route
             </span>
           )}
         </div>
+        {(radarNote || gpsStatus) && (
+          <div className="flex items-center gap-2 font-mono text-[10.5px] text-sepal-ink">
+            {radarNote && <span>{radarNote}</span>}
+            {gpsStatus && <span>{gpsStatus}</span>}
+          </div>
+        )}
       </div>
+
       <div
         ref={containerRef}
         aria-label="Lahaul-Spiti interactive geospatial map"

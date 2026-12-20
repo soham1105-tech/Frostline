@@ -347,11 +347,13 @@ async def assess_geospatial_consequences(
     weather_context: dict[str, Any] = {"freshness_status": "unavailable"}
     if nearest_settlement is not None:
         snap = weather_map.get(nearest_settlement.code)
-        freshness = classify_freshness(snap, now=now)
+        freshness, _age_min = classify_freshness(
+            snap.fetched_at if snap is not None else None, now=now
+        )
         if snap is None:
             missing_inputs.append("open_meteo_weather_forecast")
             limitations.append(
-                f"No Open-Meteo forecast synced for nearest settlement ({nearest_settlement.name})."
+                f"Weather forecast not updated yet for nearest village ({nearest_settlement.name})."
             )
         else:
             weather_context = {

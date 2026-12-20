@@ -4,7 +4,6 @@ import { Mic, MicOff, Square } from "lucide-react";
 import {
   createVoiceRecognizer,
   isVoiceInputSupported,
-  toSpeechLocale,
   type SpeechRecognitionInstance,
 } from "@/lib/voice";
 import { cn } from "@/lib/utils";
@@ -85,9 +84,8 @@ export function VoiceMicButton({
     }
   }
 
-  const localeTag = toSpeechLocale(i18n.language);
   const accessibleLabel =
-    label ?? (listening ? t("voice.stopListening") : `${t("voice.speak")} (${localeTag})`);
+    label ?? (listening ? t("voice.stopListening") : t("voice.speak"));
 
   return (
     <div className="inline-flex flex-col items-end gap-1">
@@ -97,11 +95,7 @@ export function VoiceMicButton({
         disabled={disabled || !supported}
         aria-pressed={listening}
         aria-label={accessibleLabel}
-        title={
-          supported
-            ? `${t("voice.speak")} (${localeTag})`
-            : t("voice.unsupported")
-        }
+        title={supported ? t("voice.speak") : t("voice.unsupported")}
         className={cn(
           "btn-press inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45",
           listening

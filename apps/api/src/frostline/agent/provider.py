@@ -86,14 +86,23 @@ def build_system_prompt(*, district_code: str, actor_role: str, language: str = 
 
 
 def has_aws_credentials(aws_region: str) -> bool:
-    """Safely inspect standard boto3 credential chain without exposing or logging secrets."""
+    """Safely inspect standard boto3 credential chain for live AWS Bedrock (never LocalStack)."""
+    settings = get_settings()
+    if settings.aws_endpoint_url:
+        # LocalStack Community does not run Amazon Bedrock; never misreport Bedrock as configured.
+        return False
     try:
         session = boto3.Session(region_name=aws_region)
         creds = session.get_credentials()
         if creds is None:
             return False
         frozen = creds.get_frozen_credentials()
-        return bool(frozen.access_key and frozen.secret_key)
+        if not (frozen.access_key and frozen.secret_key):
+            return False
+        # Real AWS access keys are >= 16 chars (AKIA.../ASIA...); reject LocalStack test keys
+        if len(frozen.access_key) < 16:
+            return False
+        return True
     except Exception:  # noqa: BLE001
         return False
 
@@ -109,7 +118,6 @@ def _create_strands_agent(
     boto_session = boto3.Session(region_name=aws_region)
     model = BedrockModel(
         model_id=model_id,
-        region_name=aws_region,
         boto_session=boto_session,
         streaming=False,
         max_tokens=max_output_tokens,

@@ -60,7 +60,7 @@ describe("Multilingual Voice Input & Citizen Help Chat", () => {
     render(<AgentAssistantPanel accessToken="tok" districtCode="IN-HP-LS" mode="citizen" />);
 
     expect(screen.getByText("शीतकालीन सहायता चैट")).toBeInTheDocument();
-    expect(await screen.findByText(/Amazon Bedrock जुड़ने तक बंद हैं/)).toBeInTheDocument();
+    expect(await screen.findByText(/स्मार्ट चैट उत्तर अभी बंद हैं/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /बोलें/i })).toBeInTheDocument();
 
     vi.unstubAllGlobals();

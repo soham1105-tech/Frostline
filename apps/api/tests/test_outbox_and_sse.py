@@ -389,3 +389,58 @@ async def test_operational_sse_rbac_district_isolation_and_missed_event_replay(
     recent_body = recent.json()
     assert recent_body["district_code"] == "IN-HP-LS"
     assert [item["sequence_no"] for item in recent_body["items"]] == replayed_ids
+
+
+@pytest.mark.asyncio
+async def test_citizen_safe_sse_stream_delivers_road_updates_without_internal_actions(
+    client: AsyncClient,
+    seeded_users: dict[str, User],
+    make_auth_headers,
+) -> None:
+    cit_headers = make_auth_headers(seeded_users["citizen"])
+    cmd_headers = make_auth_headers(seeded_users["commander"])
+
+    # Trigger both a citizen-safe event (pass update) and an internal-only event (action creation)
+    r_pass = await client.patch(
+        "/api/v1/geo/passes/PASS-KUNZUM/status",
+        json={
+            "operational_status": "closed",
+            "status_provenance": "verified",
+            "status_source": "Field check",
+        },
+        headers=cmd_headers,
+    )
+    assert r_pass.status_code == 200
+
+    r_act = await client.post(
+        "/api/v1/ops/actions",
+        json={
+            "district_code": "IN-HP-LS",
+            "settlement_code": "LS-LOSAR",
+            "action_type": "supply_dispatch",
+            "title": "Internal convoy staging secret note",
+            "description": "Private operational staging detail.",
+        },
+        headers=cmd_headers,
+    )
+    assert r_act.status_code == 201
+
+    # Citizen in district receives sanitized pass update, never internal operational actions
+    res = await client.get(
+        "/api/v1/events/districts/IN-HP-LS/citizen-stream?once=true",
+        headers=cit_headers,
+    )
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("text/event-stream")
+    frames = _parse_sse_events(res.text)
+    event_names = [f.get("event") for f in frames if f.get("event") != "connected"]
+    assert "pass.status_changed" in event_names
+    assert not any((name or "").startswith("operations.action") for name in event_names)
+    assert "Internal convoy staging secret note" not in res.text
+
+    # Cross-district access is still blocked (403)
+    denied = await client.get(
+        "/api/v1/events/districts/IN-UK-CH/citizen-stream?once=true",
+        headers=cit_headers,
+    )
+    assert denied.status_code == 403

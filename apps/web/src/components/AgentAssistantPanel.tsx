@@ -36,7 +36,7 @@ import {
 interface AgentAssistantPanelProps {
   accessToken: string;
   districtCode: string;
-  mode?: "citizen" | "command";
+  mode?: "citizen" | "responder" | "command";
 }
 
 export function AgentAssistantPanel({
@@ -57,6 +57,7 @@ export function AgentAssistantPanel({
   const [briefLoading, setBriefLoading] = useState(false);
 
   const isCitizenMode = mode === "citizen";
+  const isResponderMode = mode === "responder";
   const ttsSupported = isSpeechSynthesisSupported();
 
   useEffect(() => {
@@ -208,12 +209,12 @@ export function AgentAssistantPanel({
           </div>
           <div>
             {!isCitizenMode && (
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-sepal-ink">
-                Amazon Bedrock · Strands Agents · Multilingual EN / HI / BN
+              <p className="text-[11px] font-semibold text-sepal-ink">
+                English · हिन्दी · বাংলা · Voice &amp; Text
               </p>
             )}
             <h2 className="mt-0.5 font-serif text-2xl font-medium tracking-tight text-ink-primary">
-              {isCitizenMode ? t("chat.citizenTitle") : "FROSTLINE AI Intelligence"}
+              {isCitizenMode ? t("chat.citizenTitle") : "District Helper"}
             </h2>
             {isCitizenMode && (
               <p className="mt-1 text-xs text-ink-secondary">{t("chat.citizenSubtitle")}</p>
@@ -233,29 +234,30 @@ export function AgentAssistantPanel({
               {isConfigured ? (
                 <>
                   <ShieldCheck className="h-3.5 w-3.5" />
-                  Bedrock Ready
+                  Smart Chat Ready
                 </>
               ) : (
                 <>
                   <AlertTriangle className="h-3.5 w-3.5" />
-                  Amazon Bedrock Unconfigured
+                  {isCitizenMode ? t("chat.chatPausedBadge") : "Summary Mode Only"}
                 </>
               )}
             </span>
           )}
           {!isCitizenMode && (
-            <SecondaryButton
+            <PrimaryButton
               type="button"
               disabled={briefLoading}
               onClick={() => void handleGenerateBrief()}
+              className="min-h-[42px] px-4 text-xs"
             >
               <FileText className="h-4 w-4" />
-              {briefLoading ? "Generating Brief…" : "Situation Brief"}
-            </SecondaryButton>
+              {briefLoading ? "Preparing Summary…" : "Quick District Summary"}
+            </PrimaryButton>
           )}
           <SecondaryButton type="button" onClick={() => void handleNewConversation()}>
             <Plus className="h-4 w-4" />
-            {isCitizenMode ? t("chat.newSession") : "New Session"}
+            {isCitizenMode ? t("chat.newSession") : "New Chat"}
           </SecondaryButton>
         </div>
       </div>
@@ -270,12 +272,8 @@ export function AgentAssistantPanel({
           ) : (
             <>
               <p className="font-semibold">
-                Live AI chat disabled until AWS credentials are configured; deterministic Situation
-                Brief fallback remains operational.
-              </p>
-              <p className="mt-1">{statusInfo.reason}</p>
-              <p className="mt-1.5 font-mono text-[11px] opacity-90">
-                Region: {statusInfo.aws_region} · Model: {statusInfo.model_id}
+                Live smart chat is currently off (cloud AI not connected yet). You can still tap
+                &ldquo;Quick District Summary&rdquo; above for an instant district report.
               </p>
             </>
           )}
@@ -284,35 +282,33 @@ export function AgentAssistantPanel({
 
       {!isCitizenMode && brief && (
         <div
-          aria-label="Structured Situation Brief"
+          aria-label="District Summary"
           className="mt-4 space-y-3 rounded-xl border border-canvas-border bg-canvas-ground p-4 text-xs"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-canvas-border pb-2.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-ink-primary">
-                Situation Brief · {brief.district_code}
-              </span>
+              <span className="font-semibold text-ink-primary">District Summary</span>
               <span
-                className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
                   brief.generation_mode === "bedrock_ai"
                     ? "border-signal-verifiedBorder bg-signal-verifiedBg text-signal-verified"
                     : "border-signal-amberBorder bg-signal-amberBg text-signal-amber"
                 }`}
               >
                 {brief.generation_mode === "bedrock_ai"
-                  ? "Bedrock AI Grounded"
-                  : `Deterministic Fallback (${brief.fallback_reason ?? "offline"})`}
+                  ? "Smart Summary"
+                  : "Standard Summary (Works Offline)"}
               </span>
             </div>
-            <span className="font-medium text-ink-muted">Human Approval Required</span>
+            <span className="font-medium text-ink-muted">Officer Approval Needed</span>
           </div>
 
           <p className="leading-relaxed text-ink-primary">{brief.executive_summary}</p>
 
           <div className="grid gap-3 md:grid-cols-2">
             <div className="rounded-lg border border-canvas-border bg-white p-3">
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-                Verified Facts &amp; Forecasts
+              <p className="text-[11px] font-semibold text-ink-muted">
+                Confirmed Status &amp; Weather
               </p>
               <ul className="mt-1.5 space-y-1.5">
                 {brief.facts_and_forecasts.map((item, idx) => (
@@ -325,8 +321,8 @@ export function AgentAssistantPanel({
             </div>
 
             <div className="rounded-lg border border-canvas-border bg-white p-3">
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-                Deterministic Estimates
+              <p className="text-[11px] font-semibold text-ink-muted">
+                Estimated Risks &amp; Supplies
               </p>
               <ul className="mt-1.5 space-y-1.5">
                 {brief.deterministic_estimates.map((item, idx) => (
@@ -341,13 +337,13 @@ export function AgentAssistantPanel({
 
           {brief.missing_or_stale_data.length > 0 && (
             <p className="rounded-lg bg-canvas-rail px-3 py-2 text-[11px] text-ink-secondary">
-              <strong>Missing / Stale Data:</strong> {brief.missing_or_stale_data.join(" · ")}
+              <strong>Missing or Old Info:</strong> {brief.missing_or_stale_data.join(" · ")}
             </p>
           )}
 
           <div className="rounded-lg border border-sepal/35 bg-sepal-soft/50 p-3">
-            <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-sepal-ink">
-              Commander Recommendations (Human Approval Mandatory)
+            <p className="text-[11px] font-semibold text-sepal-ink">
+              Suggested Actions (Officer Approval Needed)
             </p>
             <ul className="mt-1.5 list-disc space-y-1 pl-4 text-ink-primary">
               {brief.commander_recommendations.map((rec, idx) => (
@@ -377,12 +373,15 @@ export function AgentAssistantPanel({
         </div>
       )}
 
+      {!(isCitizenMode && !isConfigured && messages.length === 0) && (
       <div className="mt-4 max-h-96 space-y-3 overflow-y-auto rounded-xl border border-canvas-border bg-canvas-ground p-4">
         {messages.length === 0 ? (
           <p className="text-sm leading-relaxed text-ink-secondary">
             {isCitizenMode
               ? t("chat.citizenEmpty")
-              : "Ask in English, Hindi, or Bengali about Lahaul-Spiti village isolation risks, Open-Meteo weather freshness, survival supply burn rates, or run a synthetic storm simulation. Every response cites deterministic tool evidence."}
+              : isResponderMode
+                ? "Ask in English, Hindi, or Bengali about village road status, weather, or supplies, or tap Quick District Summary above."
+                : "Ask in English, Hindi, or Bengali about village road status, weather, food/fuel stock, or storm tests. Every answer shows the data it used."}
           </p>
         ) : (
           messages.map((msg) => (
@@ -427,9 +426,7 @@ export function AgentAssistantPanel({
 
               {!isCitizenMode && msg.evidence.length > 0 && (
                 <div className="mt-3 space-y-2 border-t border-canvas-border pt-3">
-                  <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
-                    Grounded Evidence
-                  </p>
+                  <p className="text-[11px] font-semibold text-ink-secondary">Data Used</p>
                   <div className="grid gap-2 sm:grid-cols-2">
                     {msg.evidence.map((ev, idx) => (
                       <div
@@ -455,6 +452,7 @@ export function AgentAssistantPanel({
           ))
         )}
       </div>
+      )}
 
       {error && (
         <p
@@ -465,7 +463,33 @@ export function AgentAssistantPanel({
         </p>
       )}
 
-      <form onSubmit={handleSend} className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-start">
+      <form onSubmit={handleSend} className="mt-4 space-y-2.5">
+        {isConfigured && (
+          <div className="flex flex-wrap gap-1.5">
+            {(isCitizenMode
+              ? [
+                  "Which roads are open right now?",
+                  "Are there any urgent alerts near me?",
+                  "What should my family keep ready for heavy snow?",
+                ]
+              : [
+                  "Which villages are at high risk today?",
+                  "Which mountain roads are blocked?",
+                  "Where are food and heating fuel running low?",
+                ]
+            ).map((q) => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => setPrompt(q)}
+                className="btn-press rounded-full border border-canvas-border bg-canvas-ground px-3 py-1.5 text-xs font-medium text-ink-primary hover:bg-sepal-soft"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
         <div className="flex flex-1 items-start gap-2">
           <input
             type="text"
@@ -476,16 +500,16 @@ export function AgentAssistantPanel({
               isConfigured
                 ? isCitizenMode
                   ? t("chat.citizenPlaceholder")
-                  : "Ask FROSTLINE AI in English, Hindi, or Bengali..."
+                  : "Ask a question in English, Hindi, or Bengali..."
                 : isCitizenMode
                   ? t("chat.citizenPlaceholder")
-                  : "Configure AWS Bedrock credentials to enable live AI analysis"
+                  : "Smart chat is off — tap Quick District Summary above instead"
             }
-            aria-label="Ask FROSTLINE AI"
+            aria-label="Ask a question"
             className="min-h-[46px] flex-1 rounded-xl border border-canvas-border bg-white px-3.5 text-sm text-ink-primary disabled:bg-canvas-rail disabled:text-ink-muted"
           />
           <VoiceMicButton
-            disabled={sending}
+            disabled={!isConfigured || sending}
             onTranscript={(spoken) =>
               setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken))
             }
@@ -500,6 +524,7 @@ export function AgentAssistantPanel({
           <Send className="h-4 w-4" />
           {isCitizenMode ? t("chat.send") : "Send"}
         </PrimaryButton>
+        </div>
       </form>
     </section>
   );

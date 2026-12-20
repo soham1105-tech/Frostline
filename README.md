@@ -217,38 +217,59 @@ FROSTLINE/
 - **Python 3.12+** & [**uv**](https://docs.astral.sh/uv/)
 - **Node.js 22+** & `npm`
 
-### 1. Clone & start PostgreSQL + PostGIS
+### 1. Clone & start PostgreSQL + PostGIS and LocalStack (AWS S3, KMS, EventBridge, SQS + DLQ)
 ```bash
 git clone https://github.com/soham1105-tech/Frostline.git
 cd Frostline
-docker compose -f docker/docker-compose.yml up -d --wait
+docker compose -f docker/docker-compose.yml up -d
 ```
 
-### 2. Start the FastAPI backend
+### 2. Bootstrap LocalStack AWS Services (S3 SSE-KMS, EventBridge, SQS + DLQ)
 ```bash
 cd apps/api
 uv sync --extra dev
+uv run python ../../scripts/bootstrap_localstack.py
+```
+*(Prints the provisioned `s3_bucket`, `kms_key_id`, `eventbridge_bus_name`, `sqs_queue_url`, and `sqs_dlq_url` in `ap-south-1`.)*
+
+### 3. Start the FastAPI backend (connected to LocalStack AWS)
+```bash
+cd apps/api
 uv run alembic upgrade head
+# PowerShell example (or export on Linux/macOS):
+$env:AWS_REGION="ap-south-1"
+$env:AWS_ENDPOINT_URL="http://127.0.0.1:4566"
+$env:AWS_ACCESS_KEY_ID="test"
+$env:AWS_SECRET_ACCESS_KEY="test"
+$env:FROSTLINE_MEDIA_STORAGE_BACKEND="s3"
+$env:FROSTLINE_MEDIA_S3_BUCKET="frostline-evidence-local"
+$env:FROSTLINE_EVENTBRIDGE_BUS_NAME="frostline-events-local"
+$env:FROSTLINE_SQS_QUEUE_URL="http://sqs.ap-south-1.localhost.localstack.cloud:4566/000000000000/frostline-events-queue"
+$env:FROSTLINE_SQS_DLQ_URL="http://sqs.ap-south-1.localhost.localstack.cloud:4566/000000000000/frostline-events-dlq"
 uv run uvicorn frostline.main:app --host 127.0.0.1 --port 8000 --reload
 ```
-*(API docs: `http://127.0.0.1:8000/docs` · Health: `http://127.0.0.1:8000/api/v1/health`)*
+*(API docs: `http://127.0.0.1:8000/docs` · Readiness: `http://127.0.0.1:8000/api/v1/ready`)*
 
-> **Windows tip:** If port `8000` or `5173` is already bound on your machine, run the API on `18000` and Web on `5179` with matching env vars:
-> - API: `CORS_ORIGINS=http://127.0.0.1:5179,http://localhost:5179`
-> - Web: `VITE_API_BASE_URL=http://127.0.0.1:18000/api/v1`
+> **Windows tip:** If port `8000` or `5173` is already bound on your machine, run the API on `8088` and Web on `5175` with matching env vars:
+> - API: `CORS_ORIGINS=http://127.0.0.1:5175,http://localhost:5175`
+> - Web: `VITE_API_BASE_URL=http://127.0.0.1:8088/api/v1`
 
-### 3. Start the React PWA frontend
+### 4. Start the React PWA frontend & run the reproducible E2E simulation
 ```bash
 cd apps/web
 npm install
 npm run dev
 ```
-Open `http://127.0.0.1:5173/` in your browser.
+Open `http://localhost:5173/` (or `:5175/`) in your browser. To execute the complete 11-step Himalayan winter emergency simulation against your live backend + LocalStack:
+```bash
+cd apps/api
+uv run python ../../scripts/run_winter_emergency_simulation.py
+```
 
-### 4. Accounts & Roles (RBAC)
+### 5. Accounts, RBAC & Honest AWS Bedrock Status
 - Public signup (`Create Account` / `POST /api/v1/auth/register`) always creates a `citizen` account (minimum 10-character password) to prevent privilege escalation.
 - To promote a verified responder or commander in production, an `admin` calls `PATCH /api/v1/admin/users/{user_id}/role` with `{"role": "commander", "district_code": "IN-HP-LS"}` (logged to `audit_ledger`).
-- Optional **Amazon Bedrock** AI: set `AWS_REGION=ap-south-1`, `BEDROCK_MODEL_ID`, and standard AWS credentials (`aws configure` or IAM role). Without credentials, the app remains fully functional and honestly displays `unconfigured` in the AI Assistant and Visual Intel panels.
+- **Amazon Bedrock + Strands Agents:** Set live AWS credentials (`AWS_REGION=ap-south-1`, `BEDROCK_MODEL_ID`, without `AWS_ENDPOINT_URL`) to enable live Bedrock Converse inference. Under LocalStack or without live AWS credentials, FROSTLINE explicitly reports Bedrock as `unconfigured` (never fakes AI replies) and provides a deterministic **Quick District Summary** fallback.
 
 ---
 
@@ -258,12 +279,12 @@ Latest verified full suite (mirroring [.github/workflows/ci.yml](.github/workflo
 
 | Check | Result |
 |---|---|
-| Backend lint (`ruff check src tests`) | **0 errors** |
+| Backend lint & security rules (`ruff check src tests`) | **0 errors** |
 | Database migrations (`alembic`, PostGIS 3.4) | **9/9 migrations verified** (upgrade + downgrade reversibility + DR `pg_dump`/`pg_restore` drill) |
-| Backend suite (`pytest`, unit + integration + RBAC + E2E + load) | **79 passed** (0 failures; concurrent load `38.4 req/s`, `p95 = 857.9 ms`) |
+| Backend suite (`pytest`, unit + integration + RBAC + E2E + load + live LocalStack AWS) | **81 passed** (0 failures; live LocalStack S3 SSE-KMS + EventBridge + SQS + idempotent worker verified; concurrent load `38.4 req/s`, `p95 = 857.9 ms`) |
 | Python production CVE audit (`uvx pip-audit`) | **0 known vulnerabilities** (`pillow 13.0.0`) |
 | Frontend typecheck (`npm run typecheck`) & lint (`npm run lint`) | **0 errors, 0 warnings** |
-| Frontend suite (`npm run test`, Vitest + RTL) | **14 files, 36 passed** |
+| Frontend suite (`npm run test`, Vitest + RTL) | **14 files, 37 passed** |
 | Frontend production PWA build (`npm run build`) | **Passed** (`13` Workbox precache entries, lazy `vendor-three` 136.54 kB gzip) |
 | AWS CDK (`infra/aws-cdk` `typecheck`, `test`, `synth` staging & prod) | **0 errors, 4/4 assertions passed, 118 prod resources synthesized, 0 runtime CVEs** |
 
@@ -291,6 +312,7 @@ npm run build
 
 | Document | Contents |
 |---|---|
+| [docs/DEMO_3MIN_SCRIPT.md](docs/DEMO_3MIN_SCRIPT.md) | Exact 3-minute Winter Hacks YouTube demo recording script & fallbacks |
 | [docs/architecture.md](docs/architecture.md) | System diagram & core architectural invariants |
 | [docs/DEPLOYMENT_AWS.md](docs/DEPLOYMENT_AWS.md) | AWS Mumbai (`ap-south-1`) CDK stacks, costs, OIDC & rollback guide |
 | [docs/ADR_COMPUTE_APPRUNNER_VS_FARGATE.md](docs/ADR_COMPUTE_APPRUNNER_VS_FARGATE.md) | Compute ADR: migrating from maintenance-mode App Runner to ECS Fargate + ALB |
@@ -299,12 +321,19 @@ npm run build
 | [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) | OpenTelemetry tracing, structured JSON logs, CloudWatch EMF, dashboard & alarms |
 | [docs/SECURITY_ASSESSMENT.md](docs/SECURITY_ASSESSMENT.md) | Auth, RBAC, IDOR, rate limiting, CVE audits & audit ledger review |
 | [docs/BACKUP_RECOVERY.md](docs/BACKUP_RECOVERY.md) | RDS PITR, verified `pg_dump`/`pg_restore` DR drill & rollback runbook |
-| [docs/COMPETITION_DEMO.md](docs/COMPETITION_DEMO.md) | Reproducible 6-minute AWS WinterHacks live demonstration script |
+| [docs/COMPETITION_DEMO.md](docs/COMPETITION_DEMO.md) | Reproducible extended walkthrough & verification checklist |
 | [docs/FINAL_PRODUCTION_AUDIT.md](docs/FINAL_PRODUCTION_AUDIT.md) | Brutally honest Stage 10 production validation & readiness audit |
 | [docs/DESIGN.md](docs/DESIGN.md) | *Alpine Field Intelligence* design system specification |
 | [docs/VISUAL_INTELLIGENCE_DESIGN.md](docs/VISUAL_INTELLIGENCE_DESIGN.md) | CV model benchmark, criticality weights & governance |
 | [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) | Phases 1–7 + Production Engineering Stages 1–10 status & evidence |
 | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | MIT attributions & clean-room compliance |
+
+---
+
+## AI Coding Tools Disclosure (WeMakeDevs × AWS Winter Hacks)
+
+In full compliance with Winter Hacks Rule §03, the following AI coding assistant was used during development (Dec 17–20, 2026):
+- **Google Antigravity (Gemini):** Used for architecture design assistance, code generation, automated test authoring, security auditing, browser UX review, and documentation drafting. All code, tests, LocalStack integrations, and CDK templates were reviewed, executed, and verified locally inside this repository.
 
 ---
 

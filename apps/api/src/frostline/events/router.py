@@ -33,8 +33,60 @@ from frostline.events.schemas import (
     OutboxReplayResponse,
     RecentEventsResponse,
 )
+from frostline.workers.sqs_poller import inspect_aws_pipeline_status, run_aws_pipeline_cycle
 
 router = APIRouter(prefix="/events", tags=["events"])
+
+_CITIZEN_SAFE_EVENT_TYPES = frozenset(
+    {
+        "pass.status_changed",
+        "weather.synced",
+        "operations.alert_evaluated",
+        "emergency.report_verified",
+        "emergency.report_submitted",
+    }
+)
+
+
+def _to_citizen_safe_payload(row: DomainOutboxEvent) -> dict:
+    """Return a sanitized, citizen-safe live update payload without internal PII or notes."""
+    raw = row.payload or {}
+    summary = "District update received"
+    if row.event_type == "pass.status_changed":
+        pass_name = (
+            raw.get("pass_name") or raw.get("name") or raw.get("pass_code") or "Mountain road"
+        )
+        raw_st = str(raw.get("new_status") or raw.get("operational_status") or "updated").lower()
+        st_label = {
+            "open": "Open",
+            "restricted": "Caution",
+            "closed": "Closed",
+        }.get(raw_st, "updated")
+        summary = f"{pass_name} road is now {st_label}"
+    elif row.event_type == "weather.synced":
+        summary = "Latest weather forecast updated"
+    elif row.event_type == "operations.alert_evaluated":
+        summary = "Local safety alerts updated"
+    elif row.event_type == "emergency.report_verified":
+        summary = "A local report was checked by a field officer"
+    elif row.event_type == "emergency.report_submitted":
+        summary = "New local report received"
+
+    return {
+        "sequence_no": row.sequence_no,
+        "event_id": str(row.event_id),
+        "schema_version": row.schema_version,
+        "event_type": row.event_type,
+        "district_code": row.district_code,
+        "aggregate_type": row.aggregate_type,
+        "aggregate_id": row.aggregate_id,
+        "severity": row.severity,
+        "provenance": row.provenance,
+        "correlation_id": row.correlation_id,
+        "causation_id": row.causation_id,
+        "payload": {"summary": summary},
+        "created_at": row.created_at.isoformat(),
+    }
 
 
 async def _ensure_district(session: AsyncSession, district_code: str) -> District:
@@ -189,6 +241,120 @@ async def stream_district_operational_events(
     )
 
 
+@router.get("/districts/{district_code}/citizen-stream")
+async def stream_district_citizen_events(
+    district_code: str,
+    request: Request,
+    last_event_id_query: int | None = Query(default=None, alias="last_event_id", ge=0),
+    once: bool = Query(default=False),
+    limit: int = Query(default=50, ge=1, le=200),
+    last_event_id_header: str | None = Header(default=None, alias="Last-Event-ID"),
+    actor: User = Depends(
+        require_roles(
+            UserRole.CITIZEN,
+            UserRole.FIELD_RESPONDER,
+            UserRole.COMMANDER,
+            UserRole.ADMIN,
+        )
+    ),
+    session: AsyncSession = Depends(get_db_session),
+) -> StreamingResponse:
+    """Citizen-safe district SSE stream for real-time road status, weather, and alert updates."""
+    await _ensure_district(session, district_code)
+    assert_district_scope(actor, district_code)
+
+    initial_cursor = _parse_cursor(last_event_id_header, last_event_id_query)
+    settings = get_settings()
+
+    initial_rows = (
+        await session.execute(
+            select(DomainOutboxEvent)
+            .where(DomainOutboxEvent.district_code == district_code)
+            .where(DomainOutboxEvent.sequence_no > initial_cursor)
+            .where(DomainOutboxEvent.event_type.in_(_CITIZEN_SAFE_EVENT_TYPES))
+            .order_by(DomainOutboxEvent.sequence_no.asc())
+            .limit(limit)
+        )
+    ).scalars().all()
+    initial_envelopes = [_to_citizen_safe_payload(r) for r in initial_rows]
+
+    async def _citizen_generator() -> AsyncGenerator[str, None]:
+        cursor = initial_cursor
+        yield _format_sse_frame(
+            event_name="connected",
+            data={
+                "district_code": district_code,
+                "resumed_after_sequence_no": initial_cursor,
+                "replayed_count": len(initial_envelopes),
+                "server_time": datetime.now(UTC).isoformat(),
+            },
+            retry_ms=3000,
+        )
+        for env in initial_envelopes:
+            seq = int(env["sequence_no"])
+            cursor = max(cursor, seq)
+            yield _format_sse_frame(
+                event_name=str(env["event_type"]),
+                data=env,
+                event_id=seq,
+            )
+
+        if once:
+            return
+
+        queue = operational_broker.subscribe(district_code)
+        heartbeat_interval = max(5.0, float(settings.sse_heartbeat_seconds))
+        poll_interval = min(2.5, heartbeat_interval)
+        last_heartbeat = asyncio.get_running_loop().time()
+
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    await asyncio.wait_for(queue.get(), timeout=poll_interval)
+                except TimeoutError:
+                    pass
+
+                async with get_session_factory()() as poll_session:
+                    new_rows = (
+                        await poll_session.execute(
+                            select(DomainOutboxEvent)
+                            .where(DomainOutboxEvent.district_code == district_code)
+                            .where(DomainOutboxEvent.sequence_no > cursor)
+                            .where(DomainOutboxEvent.event_type.in_(_CITIZEN_SAFE_EVENT_TYPES))
+                            .order_by(DomainOutboxEvent.sequence_no.asc())
+                            .limit(50)
+                        )
+                    ).scalars().all()
+
+                for row in new_rows:
+                    env = _to_citizen_safe_payload(row)
+                    cursor = max(cursor, row.sequence_no)
+                    yield _format_sse_frame(
+                        event_name=row.event_type,
+                        data=env,
+                        event_id=row.sequence_no,
+                    )
+
+                now_mono = asyncio.get_running_loop().time()
+                if now_mono - last_heartbeat >= heartbeat_interval:
+                    last_heartbeat = now_mono
+                    yield f": heartbeat {datetime.now(UTC).isoformat()}\n\n"
+        finally:
+            operational_broker.unsubscribe(district_code, queue)
+
+    return StreamingResponse(
+        _citizen_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
 @router.get("/districts/{district_code}/recent", response_model=RecentEventsResponse)
 async def list_recent_operational_events(
     district_code: str,
@@ -288,3 +454,27 @@ async def trigger_outbox_replay(
         event_ids=body.event_ids,
         reason=body.reason,
     )
+
+
+@router.get("/districts/{district_code}/aws-pipeline")
+async def get_district_aws_pipeline_status(
+    district_code: str,
+    actor: User = Depends(require_roles(UserRole.COMMANDER, UserRole.ADMIN)),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    """Real AWS SDK health probe for S3, EventBridge, SQS, outbox, and idempotent worker."""
+    await _ensure_district(session, district_code)
+    assert_district_scope(actor, district_code)
+    return await inspect_aws_pipeline_status(session, district_code=district_code)
+
+
+@router.post("/districts/{district_code}/aws-pipeline/process")
+async def trigger_district_aws_pipeline_cycle(
+    district_code: str,
+    actor: User = Depends(require_roles(UserRole.COMMANDER, UserRole.ADMIN)),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    """Execute one real Outbox -> EventBridge -> SQS -> Idempotent Worker cycle."""
+    await _ensure_district(session, district_code)
+    assert_district_scope(actor, district_code)
+    return await run_aws_pipeline_cycle(session, district_code=district_code)

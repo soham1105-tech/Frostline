@@ -236,30 +236,30 @@ describe("Stage 7 GeospatialIntelligencePanel", () => {
       />
     );
 
-    // Tab 1: Evacuation & Blocked Roads visible by default
-    expect(screen.getByText(/Evacuation Corridors — Losar/i)).toBeInTheDocument();
+    // Tab 1: Safe Routes & Roadblocks visible by default
+    expect(screen.getByText(/Safe Exit Routes — Losar/i)).toBeInTheDocument();
     expect(screen.getByText(/Losar – Kaza NH-505/i)).toBeInTheDocument();
     expect(screen.getByText(/Suspected \(Unverified\)/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByLabelText(/Avoid Suspected Blockages/i));
+    fireEvent.click(screen.getByLabelText(/Skip Reported Roadblocks/i));
     expect(onToggleAvoid).toHaveBeenCalledWith(true);
 
-    // Tab 2: Prioritised Emergencies P0-P3
-    fireEvent.click(screen.getByRole("tab", { name: /Prioritised Emergencies/i }));
+    // Tab 2: Urgent Reports
+    fireEvent.click(screen.getByRole("tab", { name: /Urgent Reports/i }));
     expect(
       screen.getByText(/Elderly patient trapped with hypothermia in Losar/i)
     ).toBeInTheDocument();
     expect(screen.getByText(/P0 · 84.5\/100/i)).toBeInTheDocument();
 
-    // Tab 3: Exposure & Resource Allocation + Human Approval Draft
-    fireEvent.click(screen.getByRole("tab", { name: /Exposure & Resource Allocation/i }));
+    // Tab 3: Villages & Supply Plan + Officer Approval Draft
+    fireEvent.click(screen.getByRole("tab", { name: /Villages & Supply Plan/i }));
     expect(screen.getByText(/41.5%/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Approve Draft/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Add to Task List/i }));
 
     await waitFor(() => {
       expect(onDraftCreated).toHaveBeenCalledTimes(1);
     });
-    expect(screen.getByRole("status")).toHaveTextContent(/explicit dispatch approval still required/i);
+    expect(screen.getByRole("status")).toHaveTextContent(/officer approval is still required before sending a team/i);
     fetchSpy.mockRestore();
   });
 });

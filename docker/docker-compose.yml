@@ -17,5 +17,24 @@ services:
       timeout: 5s
       retries: 12
 
+  localstack:
+    image: localstack/localstack:3.8
+    container_name: frostline-localstack
+    restart: unless-stopped
+    ports:
+      - "${LOCALSTACK_PORT:-4566}:4566"
+    environment:
+      SERVICES: s3,events,sqs,kms
+      DEFAULT_REGION: ${AWS_REGION:-ap-south-1}
+      AWS_DEFAULT_REGION: ${AWS_REGION:-ap-south-1}
+      EAGER_SERVICE_LOADING: 1
+    volumes:
+      - ./localstack-init:/etc/localstack/init/ready.d
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:4566/_localstack/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
 volumes:
   frostline_pgdata:

@@ -98,11 +98,9 @@ describe("Visual Emergency Intelligence Offline Photo Outbox & Workspace", () =>
       />
     );
 
-    expect(screen.getByText("Visual Emergency Intelligence")).toBeInTheDocument();
-    expect(
-      await screen.findByText(/CV Model Unconfigured \(Manual Triage\)/i)
-    ).toBeInTheDocument();
-    expect(screen.getByText(/No photographed incidents submitted yet/i)).toBeInTheDocument();
+    expect(screen.getByText("Photo Reports")).toBeInTheDocument();
+    expect(await screen.findByText(/Manual Review Mode/i)).toBeInTheDocument();
+    expect(screen.getByText(/No photo reports sent yet/i)).toBeInTheDocument();
 
     vi.unstubAllGlobals();
   });

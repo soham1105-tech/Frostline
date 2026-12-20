@@ -78,17 +78,17 @@ describe("FROSTLINE AI Assistant UI", () => {
 
     render(<AgentAssistantPanel accessToken="test-token" districtCode="IN-HP-LS" />);
 
-    expect(await screen.findByText(/Amazon Bedrock Unconfigured/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Summary Mode Only/i)).toBeInTheDocument();
     expect(
-      screen.getByText(/AWS credentials not found in standard boto3 credential chain/i)
+      screen.getByText(/Live smart chat is currently off/i)
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /send/i })).toBeDisabled();
 
-    // Even when Bedrock is unconfigured, deterministic Situation Brief fallback works honestly
-    fireEvent.click(screen.getByRole("button", { name: /Situation Brief/i }));
-    expect(await screen.findByText(/Deterministic Fallback \(agent_unconfigured\)/i)).toBeInTheDocument();
+    // Even when cloud AI is unconfigured, Quick District Summary fallback works honestly
+    fireEvent.click(screen.getByRole("button", { name: /Quick District Summary/i }));
+    expect(await screen.findByText(/Standard Summary \(Works Offline\)/i)).toBeInTheDocument();
     expect(screen.getByText(/1\/5 mountain passes officially closed/i)).toBeInTheDocument();
-    expect(screen.getByText(/Commander Recommendations \(Human Approval Mandatory\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Suggested Actions \(Officer Approval Needed\)/i)).toBeInTheDocument();
 
     vi.unstubAllGlobals();
   });
@@ -165,10 +165,10 @@ describe("FROSTLINE AI Assistant UI", () => {
 
     render(<AgentAssistantPanel accessToken="test-token" districtCode="IN-HP-LS" />);
 
-    expect(await screen.findByText(/Bedrock Ready/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Smart Chat Ready/i)).toBeInTheDocument();
     expect(await screen.findByText(/Losar has elevated winter isolation risk/i)).toBeInTheDocument();
     expect(screen.getByText("simulate_storm")).toBeInTheDocument();
-    expect(screen.getAllByText("Synthetic")).toHaveLength(2);
+    expect(screen.getAllByText("Test Mode")).toHaveLength(2);
 
     vi.unstubAllGlobals();
   });

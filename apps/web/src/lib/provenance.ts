@@ -18,22 +18,22 @@ export const PROVENANCE_META: Record<
 > = {
   live: {
     label: "Live",
-    description: "Real-time external weather forecast feed",
+    description: "Latest weather forecast update",
     badgeClass: "border-blue-300 bg-blue-50 text-blue-900",
   },
   verified: {
-    label: "Verified",
-    description: "Authoritative reference or responder-confirmed record",
+    label: "Confirmed",
+    description: "Checked and confirmed by a local officer",
     badgeClass: "border-emerald-300 bg-emerald-50 text-emerald-900",
   },
   estimated: {
-    label: "Estimated",
-    description: "Deterministic calculation or unverified citizen report",
+    label: "Estimate",
+    description: "Calculated estimate or local report awaiting check",
     badgeClass: "border-amber-300 bg-amber-50 text-amber-950",
   },
   synthetic: {
-    label: "Synthetic",
-    description: "Winter Digital Twin scenario (simulated, non-operational)",
+    label: "Test Mode",
+    description: "Practice storm test only — not real data",
     badgeClass: "border-dashed border-slate-400 bg-slate-100 text-slate-900",
   },
 };

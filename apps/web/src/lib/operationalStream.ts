@@ -82,6 +82,7 @@ export function computeStreamReconnectDelayMs(
 export interface OperationalStreamOptions {
   districtCode: string;
   accessToken: string;
+  streamChannel?: "stream" | "citizen-stream";
   initialCursor?: number;
   baseReconnectMs?: number;
   maxReconnectMs?: number;
@@ -158,8 +159,9 @@ export function createOperationalEventStream(
         headers["Last-Event-ID"] = String(lastSequenceNo);
       }
 
+      const channel = options.streamChannel ?? "stream";
       const res = await fetchFn(
-        `${API_BASE_URL}/events/districts/${options.districtCode}/stream`,
+        `${API_BASE_URL}/events/districts/${options.districtCode}/${channel}`,
         {
           method: "GET",
           headers,

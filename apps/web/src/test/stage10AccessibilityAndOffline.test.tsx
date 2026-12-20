@@ -22,7 +22,7 @@ describe("Stage 10 Accessibility, Mobile Touch Targets & Offline State Clarity",
       />
     );
 
-    const tablist = screen.getByRole("tablist", { name: /Geospatial Intelligence Views/i });
+    const tablist = screen.getByRole("tablist", { name: /Route and Supply Views/i });
     expect(tablist).toBeInTheDocument();
 
     const tabs = screen.getAllByRole("tab");

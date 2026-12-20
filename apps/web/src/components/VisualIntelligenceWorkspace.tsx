@@ -44,6 +44,63 @@ const TAXONOMY_OPTIONS: VisualIncidentCategory[] = [
   "other_unknown",
 ];
 
+const TAXONOMY_LABELS: Record<VisualIncidentCategory, string> = {
+  snow_blocked_road: "Road Blocked by Snow",
+  landslide_rockfall: "Landslide / Falling Rocks",
+  avalanche_debris: "Avalanche Snow / Debris",
+  damaged_bridge_infrastructure: "Broken Bridge / Road Damage",
+  flooding: "Flooding / Water Overflow",
+  fire_smoke: "Fire / Smoke",
+  damaged_water_infrastructure: "Broken Water Pipe / Tank",
+  other_unknown: "Other / Not Sure",
+};
+
+function friendlyMissingInput(key: string): string {
+  const map: Record<string, string> = {
+    open_meteo_weather_forecast: "Weather forecast",
+    validated_ai_visual_classification: "Auto photo check",
+    verified_settlement_demographics: "Village population",
+    verified_road_status: "Road ground check",
+    village_inventory: "Village stock",
+  };
+  return map[key] ?? key.replaceAll("_", " ");
+}
+
+function formatRoadDistance(meters: number | null): string {
+  if (meters === null) return "";
+  if (meters > 50_000) return "(Outside district)";
+  if (meters >= 1000) return `(${(meters / 1000).toFixed(1)} km)`;
+  return `(${Math.round(meters)} m)`;
+}
+
+function friendlyVerifyLabel(st: string): string {
+  if (st === "responder_verified") return "Confirmed";
+  if (st === "rejected") return "Dismissed";
+  return "Needs Check";
+}
+
+function cleanStoredAiReason(reason: string | null | undefined): string {
+  if (!reason || /AWS Bedrock|ONNX|credentials/i.test(reason)) {
+    return "Automatic photo check is turned off. Please inspect the photo directly.";
+  }
+  return reason;
+}
+
+function cleanStoredFactorNote(text: string): string {
+  return text
+    .replace(/AI unconfigured; cautiously weighted unverified citizen category '([^']+)' at \d+% cap[^.]*\./gi, (_, cat: string) =>
+      `Based on citizen selection (${cat.replaceAll("_", " ")}) — waiting for officer check.`
+    )
+    .replace(/No Open-Meteo weather forecast synced for nearest settlement; weather scored 0\./gi, "Weather not updated yet for nearest village.")
+    .replace(/Open-Meteo/gi, "Weather")
+    .replace(/snow_blocked_road/g, "road blocked by snow")
+    .replace(/landslide_rockfall/g, "landslide / rockfall")
+    .replace(/avalanche_debris/g, "avalanche debris")
+    .replace(/damaged_bridge_infrastructure/g, "broken bridge / road damage")
+    .replace(/damaged_water_infrastructure/g, "broken water pipe / tank")
+    .replace(/scored 0 rather than fabricated/gi, "not entered yet");
+}
+
 function priorityBadgeStyle(priority: string): string {
   switch (priority) {
     case "P0":
@@ -117,13 +174,14 @@ interface VisualIntelligenceWorkspaceProps {
   accessToken: string;
   districtCode: string;
   role: UserRole;
+  liveTick?: number;
   onOperationalDataChanged?: () => Promise<void>;
 }
 
 export function VisualIntelligenceWorkspace({
   accessToken,
   districtCode,
-  role,
+  liveTick = 0,
   onOperationalDataChanged,
 }: VisualIntelligenceWorkspaceProps) {
   const [visionStatus, setVisionStatus] = useState<VisionStatusResponse | null>(null);
@@ -163,7 +221,7 @@ export function VisualIntelligenceWorkspace({
 
   useEffect(() => {
     void loadAll();
-  }, [loadAll]);
+  }, [loadAll, liveTick]);
 
   const activeCluster = clusters.find((c) => c.id === selectedClusterId) ?? clusters[0] ?? null;
   const activeReport: VisualReportItem | null =
@@ -192,7 +250,7 @@ export function VisualIntelligenceWorkspace({
         verification_status: statusChoice,
         verified_category: verifiedCat,
         expected_version: activeReport.version,
-        notes: verifyNotes.trim() || `Reviewed by ${role} in Visual Intelligence workspace.`,
+        notes: verifyNotes.trim() || "Confirmed in Photo Reports.",
         create_operational_action: statusChoice === "responder_verified" && openAction,
       });
       setVerifyNotes("");
@@ -222,15 +280,15 @@ export function VisualIntelligenceWorkspace({
               <Camera className="h-5 w-5" />
             </div>
             <div>
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-sepal-ink">
-                Snap · Detect · Assess · Respond · Human Verification Mandatory
+              <p className="text-[11px] font-semibold text-sepal-ink">
+                Photo Reports · Officer Review Needed
               </p>
               <h2 className="mt-0.5 font-serif text-2xl font-medium tracking-tight text-ink-primary">
-                Visual Emergency Intelligence
+                Photo Reports
               </h2>
               <p className="mt-1 max-w-2xl text-xs leading-relaxed text-ink-secondary">
-                Citizen-photographed incidents assessed with replaceable computer vision, PostGIS +
-                NetworkX road disruption, and explainable 0–100 provisional criticality.
+                Photos sent by locals and field teams, grouped by location and sorted by urgency
+                for officer review.
               </p>
             </div>
           </div>
@@ -247,12 +305,12 @@ export function VisualIntelligenceWorkspace({
                 {visionStatus.status === "configured" ? (
                   <>
                     <ShieldCheck className="h-3.5 w-3.5" />
-                    CV Ready · {visionStatus.provider}
+                    Auto-Check Ready
                   </>
                 ) : (
                   <>
                     <AlertTriangle className="h-3.5 w-3.5" />
-                    CV Model Unconfigured (Manual Triage)
+                    Manual Review Mode
                   </>
                 )}
               </span>
@@ -284,8 +342,8 @@ export function VisualIntelligenceWorkspace({
       {clusters.length === 0 && !loading ? (
         <EmptyInstrumentState
           icon={<Camera className="h-5 w-5" />}
-          title="No photographed incidents submitted yet"
-          description="Citizens and field patrols can submit geotagged hazard photographs from the Citizen Report tab. Incoming photos are scrubbed of EXIF PII, clustered spatially/temporally, and ranked here for human verification."
+          title="No photo reports sent yet"
+          description="Locals and field teams can send photos of blocked roads or damage from the Report tab. Photos appear here grouped by location for officer review."
         />
       ) : (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
@@ -293,9 +351,9 @@ export function VisualIntelligenceWorkspace({
           <aside className="space-y-2.5 lg:col-span-4">
             <div className="flex items-center justify-between px-1 text-xs">
               <span className="font-semibold text-ink-primary">
-                Incident Clusters ({clusters.length})
+                Grouped Reports ({clusters.length})
               </span>
-              <span className="font-mono text-[11px] text-ink-muted">Sorted P0 → P3</span>
+              <span className="text-[11px] text-ink-muted">Most urgent first</span>
             </div>
             {clusters.map((cluster) => {
               const selected = activeCluster?.id === cluster.id;
@@ -321,20 +379,24 @@ export function VisualIntelligenceWorkspace({
                     </span>
                     <ProvenanceBadge provenance={cluster.provenance} />
                   </div>
-                  <p className="mt-2 text-sm font-semibold capitalize text-ink-primary">
-                    {cluster.primary_category.replace(/_/g, " ")}
+                  <p className="mt-2 text-sm font-semibold text-ink-primary">
+                    {TAXONOMY_LABELS[cluster.primary_category] ??
+                      cluster.primary_category.replace(/_/g, " ")}
                   </p>
                   <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-ink-secondary">
                     <span className="inline-flex items-center gap-1 tabular-nums">
                       <Users className="h-3 w-3 text-sepal-ink" />
-                      {cluster.independent_corroboration_count} independent
+                      {cluster.independent_corroboration_count}{" "}
+                      {cluster.independent_corroboration_count === 1 ? "report" : "reports"}
                     </span>
                     {cluster.duplicate_count > 0 && (
                       <span className="text-signal-amber tabular-nums">
-                        {cluster.duplicate_count} dup suppressed
+                        {cluster.duplicate_count} duplicate hidden
                       </span>
                     )}
-                    <span className="font-mono uppercase">{cluster.verification_status}</span>
+                    <span className="font-semibold text-ink-primary">
+                      {friendlyVerifyLabel(cluster.verification_status)}
+                    </span>
                   </div>
                 </button>
               );
@@ -361,11 +423,15 @@ export function VisualIntelligenceWorkspace({
                         </span>
                       )}
                     </div>
-                    <h3 className="mt-2 font-serif text-xl font-medium capitalize text-ink-primary">
-                      {(
+                    <h3 className="mt-2 font-serif text-xl font-medium text-ink-primary">
+                      {TAXONOMY_LABELS[
                         activeReport.verified_category ??
-                        activeReport.classification.predicted_category
-                      ).replace(/_/g, " ")}
+                          activeReport.classification.predicted_category
+                      ] ??
+                        (
+                          activeReport.verified_category ??
+                          activeReport.classification.predicted_category
+                        ).replace(/_/g, " ")}
                     </h3>
                     <p className="mt-0.5 flex flex-wrap items-center gap-3 font-mono text-[11px] tabular-nums text-ink-muted">
                       <span className="inline-flex items-center gap-1">
@@ -409,10 +475,9 @@ export function VisualIntelligenceWorkspace({
                       reportId={activeReport.id}
                       alt={`Incident photo for ${activeReport.district_code}`}
                     />
-                    <p className="font-mono text-[11px] text-ink-muted">
-                      {activeReport.image_width}×{activeReport.image_height}px ·{" "}
-                      {Math.round(activeReport.image_size_bytes / 1024)} KB · EXIF scrubbed ·
-                      dHash {activeReport.image_dhash}
+                    <p className="text-[11px] text-ink-muted">
+                      Photo size: {Math.round(activeReport.image_size_bytes / 1024)} KB · Private
+                      phone details removed
                     </p>
                     {activeReport.citizen_description && (
                       <p className="rounded-xl bg-canvas-ground p-3 text-xs text-ink-primary">
@@ -425,8 +490,8 @@ export function VisualIntelligenceWorkspace({
                   {/* AI Classification & Uncertainty Transparency */}
                   <div className="space-y-3 rounded-xl border border-canvas-border bg-canvas-ground p-4 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-sepal-ink">
-                        AI Visual Classification (Advisory)
+                      <span className="text-xs font-semibold text-sepal-ink">
+                        Auto Photo Check (Suggestion)
                       </span>
                       <span className="font-mono font-bold tabular-nums text-ink-primary">
                         {Math.round(activeReport.classification.confidence * 100)}%
@@ -435,11 +500,9 @@ export function VisualIntelligenceWorkspace({
 
                     {activeReport.classification.abstained ? (
                       <div className="rounded-lg border border-signal-amberBorder bg-signal-amberBg p-3 text-signal-amber">
-                        <p className="font-semibold">
-                          AI Abstained ({activeReport.classification.inference_status})
-                        </p>
+                        <p className="font-semibold">Needs Officer Check</p>
                         <p className="mt-1">
-                          {activeReport.classification.uncertainty_reason}
+                          {cleanStoredAiReason(activeReport.classification.uncertainty_reason)}
                         </p>
                       </div>
                     ) : (
@@ -457,16 +520,13 @@ export function VisualIntelligenceWorkspace({
                       </>
                     )}
 
-                    <p className="border-t border-canvas-border pt-2 font-mono text-[10px] text-ink-muted">
-                      Model: {activeReport.classification.model_name} (
-                      {activeReport.classification.model_version}) · Not clinically/field validated
+                    <p className="border-t border-canvas-border pt-2 text-[11px] text-ink-muted">
+                      Suggestion only — always confirm by looking at the photo.
                     </p>
 
-                    {/* Human Verification Gate */}
+                    {/* Officer Review */}
                     <div className="space-y-2 border-t border-canvas-border pt-3">
-                      <p className="font-semibold text-ink-primary">
-                        Human Verification & Dataset Labelling
-                      </p>
+                      <p className="font-semibold text-ink-primary">Officer Review</p>
                       <select
                         aria-label="Verified incident category"
                         value={verifiedCat}
@@ -475,7 +535,7 @@ export function VisualIntelligenceWorkspace({
                       >
                         {TAXONOMY_OPTIONS.map((opt) => (
                           <option key={opt} value={opt}>
-                            {opt.replace(/_/g, " ")}
+                            {TAXONOMY_LABELS[opt]}
                           </option>
                         ))}
                       </select>
@@ -493,7 +553,7 @@ export function VisualIntelligenceWorkspace({
                           onChange={(e) => setOpenAction(e.target.checked)}
                           className="h-4 w-4 accent-[#0D0F0E]"
                         />
-                        Open Operational Action (Commander approval still required before dispatch)
+                        Add to Task List (officer approval still needed before sending a team)
                       </label>
                       <div className="flex gap-2">
                         <PrimaryButton
@@ -525,14 +585,13 @@ export function VisualIntelligenceWorkspace({
                 <section className="rounded-2xl border border-canvas-border bg-white p-5 shadow-instrument">
                   <div className="flex items-center justify-between gap-2 border-b border-canvas-border pb-3">
                     <div className="flex items-center gap-2">
-                      <ShieldAlert className="h-4 w-4 text-sepal-ink" />
-                      <h4 className="text-sm font-semibold text-ink-primary">
-                        Criticality Breakdown
+                      <ShieldAlert className="h-4 w-4 shrink-0 text-sepal-ink" />
+                      <h4 className="whitespace-nowrap text-sm font-semibold text-ink-primary">
+                        Why This Is Urgent
                       </h4>
                     </div>
-                    <span className="font-mono text-sm font-bold tabular-nums text-ink-primary">
-                      {activeReport.criticality.score}/100 ·{" "}
-                      {Math.round(activeReport.criticality.confidence * 100)}% conf
+                    <span className="shrink-0 whitespace-nowrap font-mono text-xs font-bold tabular-nums text-ink-primary">
+                      {Math.round(activeReport.criticality.score)}/100
                     </span>
                   </div>
                   <div className="mt-3 space-y-3">
@@ -555,13 +614,18 @@ export function VisualIntelligenceWorkspace({
                             style={{ width: `${Math.min(100, f.raw_score)}%` }}
                           />
                         </div>
-                        <p className="text-[11px] text-ink-secondary">{f.explanation}</p>
+                        <p className="text-[11px] text-ink-secondary">
+                          {cleanStoredFactorNote(f.explanation)}
+                        </p>
                       </div>
                     ))}
                   </div>
                   {activeReport.criticality.missing_inputs.length > 0 && (
                     <p className="mt-3 rounded-lg bg-signal-amberBg p-2.5 text-[11px] text-signal-amber">
-                      Missing inputs: {activeReport.criticality.missing_inputs.join(", ")}
+                      Missing info:{" "}
+                      {activeReport.criticality.missing_inputs
+                        .map(friendlyMissingInput)
+                        .join(", ")}
                     </p>
                   )}
                 </section>
@@ -570,39 +634,41 @@ export function VisualIntelligenceWorkspace({
                   <div className="flex items-center gap-2 border-b border-canvas-border pb-3">
                     <GitBranch className="h-4 w-4 text-sepal-ink" />
                     <h4 className="text-sm font-semibold text-ink-primary">
-                      Geospatial & Road Consequences
+                      Nearby Road &amp; Village Impact
                     </h4>
                   </div>
                   <dl className="mt-3 space-y-2 text-xs">
                     <div className="flex justify-between gap-2">
-                      <dt className="text-ink-muted">Nearest Corridor</dt>
+                      <dt className="text-ink-muted">Nearest Road</dt>
                       <dd className="text-right font-semibold text-ink-primary">
                         {activeReport.geospatial_assessment.nearest_road_segment_name ?? "None"}{" "}
                         {activeReport.geospatial_assessment.distance_to_road_m !== null && (
-                          <span className="font-mono font-normal text-ink-muted">
-                            ({Math.round(activeReport.geospatial_assessment.distance_to_road_m)}m)
+                          <span className="font-normal text-ink-muted">
+                            {formatRoadDistance(
+                              activeReport.geospatial_assessment.distance_to_road_m
+                            )}
                           </span>
                         )}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <dt className="text-ink-muted">Alternate Route</dt>
+                      <dt className="text-ink-muted">Alternate Road</dt>
                       <dd className="font-semibold text-ink-primary">
                         {activeReport.geospatial_assessment.alternative_route_available === null
-                          ? "N/A (off-corridor)"
+                          ? "Not on main road"
                           : activeReport.geospatial_assessment.alternative_route_available
                             ? "Available"
-                            : "No alternate road (Cut-edge)"}
+                            : "No alternate road"}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <dt className="text-ink-muted">Nearest Depot</dt>
+                      <dt className="text-ink-muted">Nearest Supply Depot</dt>
                       <dd className="font-semibold text-ink-primary">
                         {activeReport.geospatial_assessment.nearest_reachable_depot_name ?? "None"}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <dt className="text-ink-muted">Weather Context</dt>
+                      <dt className="text-ink-muted">Weather Update</dt>
                       <dd className="inline-flex items-center gap-1 font-mono text-ink-primary">
                         <CloudRain className="h-3.5 w-3.5 text-sepal-ink" />
                         {String(
@@ -646,9 +712,14 @@ export function VisualIntelligenceWorkspace({
                     <ol className="mt-2 space-y-2 border-l border-sepal-rule pl-3 text-[11px]">
                       {activeCluster.evolution_history.slice(-4).map((ev, idx) => (
                         <li key={idx}>
-                          <p className="font-semibold text-ink-primary">{ev.summary}</p>
-                          <p className="font-mono text-[10px] text-ink-muted">
-                            {new Date(ev.timestamp).toLocaleString()} · {ev.actor_role}
+                          <p className="font-semibold text-ink-primary">
+                            {ev.summary
+                              .replace(/Visual Intelligence workspace/gi, "Photo Reports")
+                              .replace(/responder_verified/g, "Confirmed")
+                              .replace(/snow_blocked_road/g, "Road Blocked by Snow")}
+                          </p>
+                          <p className="text-[10px] text-ink-muted">
+                            {new Date(ev.timestamp).toLocaleString()}
                           </p>
                         </li>
                       ))}

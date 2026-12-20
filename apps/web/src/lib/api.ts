@@ -1558,3 +1558,87 @@ export async function approveRecommendationDraft(
     )
   );
 }
+
+export interface AwsPipelineStatusResponse {
+  checked_at: string;
+  district_code: string;
+  mode: "localstack" | "aws_cloud" | "local_dev";
+  aws_region: string;
+  endpoint_url: string | null;
+  s3: {
+    configured: boolean;
+    status: string;
+    bucket: string | null;
+    kms_configured: boolean;
+    object_count?: number;
+    error?: string;
+  };
+  eventbridge: {
+    configured: boolean;
+    status: string;
+    bus_name: string | null;
+    active_rules?: number;
+    error?: string;
+  };
+  sqs: {
+    configured: boolean;
+    status: string;
+    queue_url: string | null;
+    dlq_url: string | null;
+    messages_available?: number;
+    messages_in_flight?: number;
+    dlq_messages?: number;
+    error?: string;
+  };
+  outbox_counts: Record<string, number>;
+  processed_events_total: number;
+  recent_processed_events: Array<{
+    event_id: string;
+    event_type: string;
+    consumer_name: string;
+    status: string;
+    result_summary: Record<string, unknown>;
+    processed_at: string;
+  }>;
+}
+
+export async function fetchAwsPipelineStatus(
+  accessToken: string,
+  districtCode: string
+): Promise<AwsPipelineStatusResponse> {
+  return parseResponse(
+    await fetch(`${API_BASE_URL}/events/districts/${districtCode}/aws-pipeline`, {
+      headers: authHeaders(accessToken),
+    })
+  );
+}
+
+export async function triggerAwsPipelineCycle(
+  accessToken: string,
+  districtCode: string
+): Promise<{
+  executed_at: string;
+  outbox_publish: {
+    attempted: number;
+    published: number;
+    failed: number;
+    dead_lettered: number;
+    publisher_backend: string;
+  };
+  sqs_consume: {
+    configured: boolean;
+    received: number;
+    processed: number;
+    duplicates_ignored: number;
+    failed: number;
+    deleted: number;
+    escalations_flagged: number;
+  };
+}> {
+  return parseResponse(
+    await fetch(`${API_BASE_URL}/events/districts/${districtCode}/aws-pipeline/process`, {
+      method: "POST",
+      headers: authHeaders(accessToken),
+    })
+  );
+}

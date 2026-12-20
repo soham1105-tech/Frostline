@@ -56,12 +56,22 @@ class EventBridgePublisher:
 
     backend_name = "aws_eventbridge"
 
-    def __init__(self, *, bus_name: str, region_name: str) -> None:
+    def __init__(
+        self,
+        *,
+        bus_name: str,
+        region_name: str,
+        endpoint_url: str | None = None,
+    ) -> None:
         self._bus_name = bus_name
         self._region_name = region_name
+        self._endpoint_url = endpoint_url
 
     def _put_sync(self, event: DomainOutboxEvent) -> None:
-        client = boto3.client("events", region_name=self._region_name)
+        kwargs: dict[str, Any] = {"region_name": self._region_name}
+        if self._endpoint_url:
+            kwargs["endpoint_url"] = self._endpoint_url
+        client = boto3.client("events", **kwargs)
         envelope = to_event_envelope(event).model_dump(mode="json")
         resp = client.put_events(
             Entries=[
@@ -91,6 +101,7 @@ def resolve_event_publisher() -> EventPublisher:
         return EventBridgePublisher(
             bus_name=settings.eventbridge_bus_name,
             region_name=settings.aws_region,
+            endpoint_url=settings.aws_endpoint_url,
         )
     return LocalBrokerPublisher()
 

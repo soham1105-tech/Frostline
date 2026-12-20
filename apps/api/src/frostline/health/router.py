@@ -85,6 +85,7 @@ def _check_media_storage_health() -> dict[str, Any]:
             "backend": "s3",
             "bucket": settings.media_s3_bucket,
             "kms_configured": bool(settings.media_s3_kms_key_id),
+            "endpoint_mode": "localstack" if settings.aws_endpoint_url else "aws",
         }
     try:
         root = Path(settings.media_storage_dir).resolve()

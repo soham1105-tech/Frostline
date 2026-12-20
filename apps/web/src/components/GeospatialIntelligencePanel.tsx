@@ -47,19 +47,65 @@ function tierClasses(tier: "P0" | "P1" | "P2" | "P3"): string {
   }
 }
 
+function friendlyNodeName(code: string): string {
+  const map: Record<string, string> = {
+    "LS-KEYLONG": "Keylong",
+    "LS-KAZA": "Kaza",
+    "LS-LOSAR": "Losar",
+    "LS-TABO": "Tabo",
+    "LS-KIBBER": "Kibber",
+    "LS-SISSU": "Sissu",
+    "LS-UDAIPUR": "Udaipur",
+    "LS-JISPA": "Jispa",
+    "LS-DARCHA": "Darcha",
+    "PASS-ATAL-NORTH": "Atal Tunnel",
+    "PASS-ROHTANG": "Rohtang Pass",
+    "PASS-KUNZUM": "Kunzum Pass",
+    "PASS-BARALACHA": "Baralacha La",
+    "PASS-SHINKU": "Shinku La",
+  };
+  return map[code] ?? code.replace(/^(LS|PASS)-/, "").replaceAll("-", " ");
+}
+
+function shortFeasibility(feasibility: SettlementEvacuationPlan["evacuation_feasibility"]): string {
+  switch (feasibility) {
+    case "direct_passable":
+      return "Road Open";
+    case "detour_only":
+      return "Alternate Road";
+    case "restricted_caution":
+      return "Caution";
+    default:
+      return "Cut Off";
+  }
+}
+
+function friendlyVerify(status: string): string {
+  switch (status) {
+    case "responder_verified":
+      return "Confirmed";
+    case "community_corroborated":
+      return "Confirmed by Locals";
+    case "rejected":
+      return "Dismissed";
+    default:
+      return "Needs Check";
+  }
+}
+
 function feasibilityLabel(
   feasibility: SettlementEvacuationPlan["evacuation_feasibility"]
 ): { text: string; tone: string } {
   switch (feasibility) {
     case "direct_passable":
-      return { text: "Direct Ground Passable", tone: "text-emerald-800 bg-emerald-50 border-emerald-200" };
+      return { text: "Road Open", tone: "text-emerald-800 bg-emerald-50 border-emerald-200" };
     case "detour_only":
-      return { text: "Detour Corridor Only", tone: "text-signal-amber bg-amber-50 border-amber-200" };
+      return { text: "Use Alternate Road", tone: "text-signal-amber bg-amber-50 border-amber-200" };
     case "restricted_caution":
-      return { text: "Restricted / Caution", tone: "text-signal-amber bg-amber-50 border-amber-200" };
+      return { text: "Drive with Caution", tone: "text-signal-amber bg-amber-50 border-amber-200" };
     default:
       return {
-        text: "Airlift / BRO Clearance Required",
+        text: "Road Cut Off — Needs Clearance / Helicopter",
         tone: "text-signal-critical bg-red-50 border-red-200",
       };
   }
@@ -100,7 +146,7 @@ export function GeospatialIntelligencePanel({
     try {
       const res = await approveRecommendationDraft(accessToken, districtCode, payload);
       setDraftStatus(
-        `Draft action created (${res.status.toUpperCase()}) for ${res.settlement_code} — explicit dispatch approval still required.`
+        `Added to Task List for ${res.settlement_code} — officer approval is still required before sending a team.`
       );
       await onDraftCreated();
     } catch (err) {
@@ -114,7 +160,7 @@ export function GeospatialIntelligencePanel({
 
   return (
     <section
-      aria-label="Emergency Intelligence & Geospatial Risk Workspace"
+      aria-label="Safe Routes, Urgent Reports and Supplies"
       className="rounded-2xl border border-canvas-border bg-white p-5 shadow-instrument"
     >
       {/* Header & Controls */}
@@ -123,14 +169,14 @@ export function GeospatialIntelligencePanel({
           <div className="flex flex-wrap items-center gap-2">
             <Compass className="h-4 w-4 text-sepal-deep" />
             <h2 className="text-base font-semibold text-ink-primary">
-              Geospatial Risk, Evacuation &amp; Actionable Intelligence
+              Safe Routes, Urgent Reports &amp; Supplies
             </h2>
             <ProvenanceBadge provenance="estimated" />
           </div>
           <p className="mt-1 text-xs text-ink-secondary">
-            Deterministic PostGIS + NetworkX triage · Works offline without Bedrock ·{" "}
-            <strong className="text-ink-primary">Human approval mandatory</strong> for all
-            deployments.
+            Road and supply guide · Works without internet ·{" "}
+            <strong className="text-ink-primary">Officer approval required</strong> before sending
+            help.
           </p>
         </div>
 
@@ -142,7 +188,7 @@ export function GeospatialIntelligencePanel({
               onChange={(e) => onToggleRiskHalos(e.target.checked)}
               className="h-4 w-4 accent-[#0D0F0E]"
             />
-            Risk Zone Halos
+            Show Risk Circles
           </label>
           <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-canvas-border bg-canvas-ground px-3 py-1.5 font-medium text-ink-primary focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[#0D0F0E]">
             <input
@@ -151,7 +197,7 @@ export function GeospatialIntelligencePanel({
               onChange={(e) => onToggleAvoidSuspected(e.target.checked)}
               className="h-4 w-4 accent-[#0D0F0E]"
             />
-            Avoid Suspected Blockages
+            Skip Reported Roadblocks
           </label>
         </div>
       </div>
@@ -159,7 +205,7 @@ export function GeospatialIntelligencePanel({
       {/* Sub-navigation Tabs (WCAG 2.2 AA WAI-ARIA tablist with >=44px touch targets) */}
       <div
         role="tablist"
-        aria-label="Geospatial Intelligence Views"
+        aria-label="Route and Supply Views"
         className="mt-4 flex flex-wrap gap-2"
       >
         <button
@@ -174,7 +220,7 @@ export function GeospatialIntelligencePanel({
           }`}
         >
           <Route className="h-3.5 w-3.5" aria-hidden="true" />
-          Evacuation &amp; Blocked Roads
+          Safe Routes &amp; Roadblocks
           {intelligence && (intelligence.confirmed_blocked_roads + intelligence.suspected_blocked_roads) > 0 && (
             <span className="ml-1 rounded-full bg-signal-amber/20 px-1.5 py-0.5 font-mono text-[10px] text-inherit">
               {intelligence.confirmed_blocked_roads + intelligence.suspected_blocked_roads}
@@ -194,7 +240,7 @@ export function GeospatialIntelligencePanel({
           }`}
         >
           <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-          Prioritised Emergencies (P0–P3)
+          Urgent Reports
           {intelligence && (
             <span className="ml-1 rounded-full bg-white/20 px-1.5 py-0.5 font-mono text-[10px]">
               {intelligence.prioritised_incidents.total_incidents}
@@ -214,8 +260,8 @@ export function GeospatialIntelligencePanel({
           }`}
         >
           <PackageCheck className="h-3.5 w-3.5" aria-hidden="true" />
-          Exposure &amp; Resource Allocation
-          {intelligence && (
+          Villages &amp; Supply Plan
+          {intelligence && intelligence.resource_allocations.total_recommendations > 0 && (
             <span className="ml-1 rounded-full bg-white/20 px-1.5 py-0.5 font-mono text-[10px]">
               {intelligence.resource_allocations.total_recommendations}
             </span>
@@ -242,7 +288,7 @@ export function GeospatialIntelligencePanel({
 
       {loading && !intelligence ? (
         <p className="mt-4 text-xs text-ink-secondary">
-          Computing PostGIS blocked-road correlations, evacuation corridors, and triage scores…
+          Checking road blocks, safe routes, and urgent reports…
         </p>
       ) : null}
 
@@ -253,7 +299,7 @@ export function GeospatialIntelligencePanel({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink-primary">
                 <Navigation className="h-4 w-4 text-sepal-deep" />
-                Evacuation Corridors — {evacuationPlan?.origin_settlement_name ?? "Select Settlement"}
+                Safe Exit Routes — {evacuationPlan?.origin_settlement_name ?? "Select a Village"}
               </h3>
               {evacuationPlan && (
                 <span
@@ -301,10 +347,9 @@ export function GeospatialIntelligencePanel({
                             </span>
                           </div>
                           <p className="mt-1.5 text-xs text-ink-secondary">{route.explanation}</p>
-                          <div className="mt-2 flex flex-wrap gap-2 font-mono text-[11px] text-ink-muted">
-                            <span>Path: {route.node_codes.join(" → ")}</span>
-                            <span>· Max {route.max_elevation_m} m</span>
-                            <span>· Route Risk {route.route_risk_score}/100</span>
+                          <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-ink-muted">
+                            <span>Via: {route.node_codes.map(friendlyNodeName).join(" → ")}</span>
+                            <span>· Highest point {route.max_elevation_m} m</span>
                           </div>
                         </div>
                       )
@@ -313,35 +358,34 @@ export function GeospatialIntelligencePanel({
                 ) : (
                   <div className="rounded-xl border border-signal-critical/30 bg-red-50 p-4 text-xs text-signal-critical">
                     <p className="font-semibold">
-                      No passable ground evacuation corridor from {evacuationPlan.origin_settlement_name}.
+                      No open road out of {evacuationPlan.origin_settlement_name}.
                     </p>
                     <p className="mt-1">
-                      Coordinate BRO snow clearance or rotary-wing airlift assessment. Human command
-                      authorization is mandatory.
+                      Contact BRO for snow clearance or plan a helicopter check. Officer approval is
+                      required.
                     </p>
                   </div>
                 )}
 
                 {evacuationPlan.data_limitations.length > 0 && (
                   <p className="rounded-xl bg-canvas-rail px-3 py-2 text-[11px] text-ink-secondary">
-                    <strong>Assumptions &amp; Limitations:</strong>{" "}
-                    {evacuationPlan.data_limitations.join(" · ")}
+                    <strong>Note:</strong> {evacuationPlan.data_limitations.join(" · ")}
                   </p>
                 )}
               </>
             ) : (
               <p className="text-xs text-ink-secondary">
-                Select a settlement on the map to evaluate primary and alternative evacuation corridors.
+                Tap a village on the map to see safe exit routes.
               </p>
             )}
           </div>
 
-          {/* PostGIS Blocked-Road Detection List */}
+          {/* Blocked-Road List */}
           <div className="space-y-2.5 lg:col-span-5">
             <h3 className="text-sm font-semibold text-ink-primary">
-              PostGIS Blocked-Road Detection (3 km Corridor Scan)
+              Blocked &amp; Reported Roads
             </h3>
-            <div className="max-h-[320px] space-y-2 overflow-y-auto pr-1">
+            <div className="space-y-2">
               {(intelligence?.blocked_roads ?? [])
                 .filter((b) => b.detection_state !== "passable_or_unknown")
                 .map((b) => (
@@ -370,12 +414,12 @@ export function GeospatialIntelligencePanel({
                       <span className="font-mono">{b.highway_ref}</span>
                       {b.is_bridge_corridor && (
                         <span className="font-semibold text-signal-critical">
-                          Single-link bottleneck
+                          Only road to village
                         </span>
                       )}
                       {b.requires_field_verification && (
                         <span className="font-medium text-signal-amber">
-                          Field verification required
+                          Needs officer check
                         </span>
                       )}
                     </div>
@@ -423,14 +467,10 @@ export function GeospatialIntelligencePanel({
                     </div>
                     <p className="mt-1 text-xs text-ink-secondary">
                       {inc.unified_hazard_class.replaceAll("_", " ")} ·{" "}
-                      {inc.nearest_settlement_name ?? inc.district_code} · Verification:{" "}
+                      {inc.nearest_settlement_name ?? "Lahaul-Spiti"} ·{" "}
                       <strong className="text-ink-primary">
-                        {inc.verification_status.replaceAll("_", " ")}
-                      </strong>{" "}
-                      · Confidence{" "}
-                      <span className="font-mono tabular-nums">
-                        {Math.round(inc.confidence * 100)}%
-                      </span>
+                        {friendlyVerify(inc.verification_status)}
+                      </strong>
                     </p>
                   </div>
 
@@ -451,7 +491,7 @@ export function GeospatialIntelligencePanel({
                       className="min-h-[36px] px-3 text-xs"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      Create Action Draft
+                      Add to Task List
                     </SecondaryButton>
                   )}
                 </div>
@@ -494,18 +534,18 @@ export function GeospatialIntelligencePanel({
           <div>
             <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink-primary">
               <Users className="h-4 w-4 text-sepal-deep" />
-              Vulnerable Settlements &amp; Population Exposure
+              Villages &amp; People Affected
             </h3>
             <div className="mt-2.5 overflow-x-auto">
               <table className="w-full min-w-[600px] border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-canvas-border text-[11px] text-ink-muted">
-                    <th className="py-2 pr-3 font-medium">Settlement</th>
-                    <th className="py-2 pr-3 font-medium">Geo Risk</th>
-                    <th className="py-2 pr-3 font-medium">Exposed Pop.</th>
-                    <th className="py-2 pr-3 font-medium">Vulnerable</th>
-                    <th className="py-2 pr-3 font-medium">Evacuation</th>
-                    <th className="py-2 font-medium">Primary Driver</th>
+                    <th className="py-2 pr-3 font-medium">Village</th>
+                    <th className="py-2 pr-3 font-medium">Area Risk</th>
+                    <th className="py-2 pr-3 font-medium">People</th>
+                    <th className="py-2 pr-3 font-medium">Elderly / Children</th>
+                    <th className="py-2 pr-3 font-medium">Road Exit</th>
+                    <th className="py-2 font-medium">Main Reason</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-canvas-border/70">
@@ -522,18 +562,18 @@ export function GeospatialIntelligencePanel({
                         </span>
                       </td>
                       <td className="py-2 pr-3 font-mono font-semibold tabular-nums">
-                        {z.composite_geospatial_risk_score}/100 ({z.risk_band})
+                        {Math.round(z.composite_geospatial_risk_score)}/100
                       </td>
                       <td className="py-2 pr-3 font-mono tabular-nums">
                         {z.exposed_population !== null ? (
                           <>
                             {z.exposed_population}{" "}
                             <span className="text-[10px] text-ink-muted">
-                              ({z.exposure_basis === "verified_demographics" ? "verified" : "census est."})
+                              ({z.exposure_basis === "verified_demographics" ? "confirmed" : "census est."})
                             </span>
                           </>
                         ) : (
-                          <span className="text-ink-muted">Unrecorded</span>
+                          <span className="text-ink-muted">Not entered</span>
                         )}
                       </td>
                       <td className="py-2 pr-3 font-mono tabular-nums">
@@ -542,9 +582,7 @@ export function GeospatialIntelligencePanel({
                           : "—"}
                       </td>
                       <td className="py-2 pr-3">
-                        <span className="capitalize">
-                          {z.evacuation_feasibility.replaceAll("_", " ")}
-                        </span>
+                        <span>{shortFeasibility(z.evacuation_feasibility)}</span>
                       </td>
                       <td className="py-2 text-ink-secondary">{z.key_risk_drivers[0]}</td>
                     </tr>
@@ -558,17 +596,17 @@ export function GeospatialIntelligencePanel({
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-ink-primary">
-                Severity- &amp; Distance-Weighted Resource Allocation Recommendations
+                Suggested Supply Dispatch
               </h3>
               <span className="text-[11px] font-medium text-ink-muted">
-                Recommendation Only · Human Approval Required
+                Suggestion only · Needs officer approval
               </span>
             </div>
 
             {intelligence && intelligence.resource_allocations.items.length === 0 ? (
               <p className="mt-2 rounded-xl border border-canvas-border bg-canvas-ground p-3.5 text-xs text-ink-secondary">
-                No verified survival resource deficits detected yet. Record settlement demographics
-                and inventories to generate allocation recommendations.
+                No shortages found yet. Enter village population and stock details to see supply
+                suggestions.
               </p>
             ) : (
               <div className="mt-2.5 space-y-2.5">
@@ -625,7 +663,7 @@ export function GeospatialIntelligencePanel({
                         }
                         className="min-h-[38px] shrink-0 px-3.5 text-xs"
                       >
-                        Approve Draft
+                        Add to Task List
                       </PrimaryButton>
                     </div>
                   );

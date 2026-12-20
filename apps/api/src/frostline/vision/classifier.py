@@ -122,8 +122,7 @@ class UnconfiguredVisionProvider(VisionClassifierProvider):
             inferred_at=datetime.now(UTC),
             abstained=True,
             uncertainty_reason=(
-                "No vision model credentials (AWS Bedrock) or self-hosted ONNX endpoint "
-                "configured. Photograph stored safely for human responder verification."
+                "Automatic photo check is turned off. Please inspect the photo directly."
             ),
             is_validated_himalayan_classifier=False,
         )

@@ -33,6 +33,7 @@ interface HimalayanTerrain3DProps {
   selectedSettlementCode?: string | null;
   onSelectSettlement?: (code: string) => void;
   heightClass?: string;
+  footerHint?: string;
 }
 
 interface CameraPreset {
@@ -237,6 +238,7 @@ export function HimalayanTerrain3D({
   selectedSettlementCode,
   onSelectSettlement,
   heightClass = "h-[460px] sm:h-[540px]",
+  footerHint = "Drag to rotate · Scroll to zoom · Tap any village to check supplies.",
 }: HimalayanTerrain3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [dem, setDem] = useState<DemGridResponse | null>(null);
@@ -774,30 +776,22 @@ export function HimalayanTerrain3D({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-canvas-border bg-canvas-rail/70 px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <Mountain className="h-4 w-4 text-sepal-ink" />
-          <span className="text-xs font-semibold text-ink-primary">
-            3D Himalayan Terrain Digital Twin
-          </span>
-          {dem && (
-            <span className="hidden font-mono text-[11px] tabular-nums text-ink-muted sm:inline">
-              AWS DEM · {Math.round(dem.min_elevation_m)}–{Math.round(dem.max_elevation_m)}m ·{" "}
-              {(dem.rows * dem.cols).toLocaleString()} pts
-            </span>
-          )}
-          <ProvenanceBadge provenance={climateMetrics.isSimulated ? "synthetic" : "verified"} />
+          <span className="text-xs font-semibold text-ink-primary">3D Mountain View</span>
+          {climateMetrics.isSimulated && <ProvenanceBadge provenance="synthetic" />}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {scenarios.length > 0 && onSelectScenarioId && (
             <select
-              aria-label="3D Scenario Overlay"
+              aria-label="Choose 3D view mode"
               value={activeScenarioId ?? ""}
               onChange={(e) => onSelectScenarioId(e.target.value || null)}
               className="min-h-[34px] rounded-lg border border-canvas-border bg-white px-2.5 text-xs font-semibold text-ink-primary"
             >
-              <option value="">Live Operational State</option>
+              <option value="">Current Real Status</option>
               {scenarios.map((s) => (
                 <option key={s.id} value={s.id}>
-                  Synthetic: {s.name}
+                  Test: {s.name}
                 </option>
               ))}
             </select>
@@ -812,7 +806,7 @@ export function HimalayanTerrain3D({
             }`}
           >
             <Layers className="h-3.5 w-3.5" />
-            250m Contours
+            Height Lines
           </button>
           <button
             type="button"
@@ -824,7 +818,7 @@ export function HimalayanTerrain3D({
             }`}
           >
             <CloudSnow className="h-3.5 w-3.5" />
-            Snowline
+            Snow Level
             {climateMetrics.freezingLevelM !== null && (
               <span className="font-mono tabular-nums">({climateMetrics.freezingLevelM}m)</span>
             )}
@@ -837,12 +831,12 @@ export function HimalayanTerrain3D({
         {demError || webglError ? (
           <div className="flex h-full flex-col items-center justify-center p-6 text-center text-xs text-ink-secondary">
             <Mountain className="h-8 w-8 text-sepal-ink" />
-            <p className="mt-2 font-semibold text-ink-primary">3D Terrain Board Unavailable</p>
+            <p className="mt-2 font-semibold text-ink-primary">3D Mountain View Unavailable</p>
             <p className="mt-1 max-w-md">{demError ?? webglError}</p>
           </div>
         ) : !dem ? (
           <div className="flex h-full items-center justify-center text-xs font-medium text-ink-secondary">
-            Loading verified AWS Open Data elevation mesh...
+            Loading 3D mountain map...
           </div>
         ) : (
           <>
@@ -911,52 +905,53 @@ export function HimalayanTerrain3D({
               })}
             </div>
 
-            {/* Bottom-Left Tactical Camera Presets */}
-            <div className="pointer-events-auto absolute bottom-3 left-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-canvas-border bg-white/92 p-1.5 shadow-sm backdrop-blur">
-              <Compass className="ml-1 h-3.5 w-3.5 text-sepal-ink" />
-              {CAMERA_PRESETS.map((preset) => (
+            {/* Non-Overlapping Responsive Bottom Controls Bar */}
+            <div className="pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-xl border border-canvas-border bg-white/92 p-1.5 shadow-sm backdrop-blur">
+                <Compass className="ml-1 h-3.5 w-3.5 shrink-0 text-sepal-ink" />
+                {CAMERA_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => flyToPreset(preset)}
+                    className={`btn-press rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
+                      activePreset === preset.id
+                        ? "bg-[#0D0F0E] text-white"
+                        : "text-ink-secondary hover:bg-sepal-soft hover:text-ink-primary"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
                 <button
-                  key={preset.id}
                   type="button"
-                  onClick={() => flyToPreset(preset)}
-                  className={`btn-press rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
-                    activePreset === preset.id
-                      ? "bg-[#0D0F0E] text-white"
-                      : "text-ink-secondary hover:bg-sepal-soft hover:text-ink-primary"
-                  }`}
+                  aria-label="Reset camera"
+                  onClick={() => flyToPreset(CAMERA_PRESETS[0])}
+                  className="btn-press rounded-lg p-1 text-ink-secondary hover:bg-sepal-soft hover:text-ink-primary"
                 >
-                  {preset.label}
+                  <RotateCcw className="h-3.5 w-3.5" />
                 </button>
-              ))}
-              <button
-                type="button"
-                aria-label="Reset camera"
-                onClick={() => flyToPreset(CAMERA_PRESETS[0])}
-                className="btn-press rounded-lg p-1 text-ink-secondary hover:bg-sepal-soft hover:text-ink-primary"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-              </button>
-            </div>
+              </div>
 
-            {/* Bottom-Right Vertical Relief Scale Control */}
-            <div className="pointer-events-auto absolute bottom-3 right-3 hidden items-center gap-2 rounded-xl border border-canvas-border bg-white/92 px-3 py-1.5 text-[11px] shadow-sm backdrop-blur sm:flex">
-              <Eye className="h-3.5 w-3.5 text-sepal-ink" />
-              <label htmlFor="terrain-relief" className="font-semibold text-ink-secondary">
-                Relief
-              </label>
-              <input
-                id="terrain-relief"
-                type="range"
-                min={1.0}
-                max={3.5}
-                step={0.1}
-                value={exaggeration}
-                onChange={(e) => setExaggeration(Number(e.target.value))}
-                className="w-20 accent-[#0D0F0E]"
-              />
-              <span className="w-8 font-mono font-semibold tabular-nums text-ink-primary">
-                {exaggeration.toFixed(1)}×
-              </span>
+              <div className="pointer-events-auto hidden items-center gap-2 rounded-xl border border-canvas-border bg-white/92 px-3 py-1.5 text-[11px] shadow-sm backdrop-blur xl:flex">
+                <Eye className="h-3.5 w-3.5 text-sepal-ink" />
+                <label htmlFor="terrain-relief" className="font-semibold text-ink-secondary">
+                  Height
+                </label>
+                <input
+                  id="terrain-relief"
+                  type="range"
+                  min={1.0}
+                  max={3.5}
+                  step={0.1}
+                  value={exaggeration}
+                  onChange={(e) => setExaggeration(Number(e.target.value))}
+                  className="w-16 accent-[#0D0F0E]"
+                />
+                <span className="w-8 font-mono font-semibold tabular-nums text-ink-primary">
+                  {exaggeration.toFixed(1)}×
+                </span>
+              </div>
             </div>
           </>
         )}
@@ -964,13 +959,10 @@ export function HimalayanTerrain3D({
 
       {/* Verified Elevation Provenance & Legend Footer */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-canvas-border bg-canvas-ground px-4 py-2 text-[11px] text-ink-secondary">
-        <span>
-          Drag to orbit · Scroll to zoom · Click any settlement pin to inspect survival runway.
-        </span>
-        <span className="font-mono text-[10px] text-ink-muted">
-          DEM: Registry of Open Data on AWS (Terrarium SRTM/ALOS)
-          {climateMetrics.isSimulated ? " · Overlay: Synthetic Digital Twin" : ""}
-        </span>
+        <span>{footerHint}</span>
+        {climateMetrics.isSimulated && (
+          <span className="font-semibold text-sepal-ink">Showing Storm Test Mode</span>
+        )}
       </div>
     </div>
   );

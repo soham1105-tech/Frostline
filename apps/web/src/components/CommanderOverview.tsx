@@ -43,7 +43,21 @@ interface CommanderOverviewProps {
   actions: OperationalActionItem[];
   reports: CommunityReportItem[];
   scenarios?: SimulationRunItem[];
+  liveTick?: number;
   onRefreshAll: () => Promise<void>;
+}
+
+function friendlyRiskBand(band: string): string {
+  switch (band) {
+    case "critical":
+      return "High Danger";
+    case "high":
+      return "At Risk";
+    case "moderate":
+      return "Watch";
+    default:
+      return "Safe";
+  }
 }
 
 /** Asymmetric 8/4 Alpine Field Intelligence Command Centre (no generic 4-card KPI grid). */
@@ -59,6 +73,7 @@ export function CommanderOverview({
   actions,
   reports,
   scenarios = [],
+  liveTick = 0,
   onRefreshAll,
 }: CommanderOverviewProps) {
   const [selectedCode, setSelectedCode] = useState<string | null>(
@@ -106,7 +121,7 @@ export function CommanderOverview({
     return () => {
       cancelled = true;
     };
-  }, [accessToken, districtCode, avoidSuspectedBlockages, passes.length, reports.length]);
+  }, [accessToken, districtCode, avoidSuspectedBlockages, passes, reports, liveTick]);
 
   useEffect(() => {
     let cancelled = false;
@@ -122,7 +137,7 @@ export function CommanderOverview({
     return () => {
       cancelled = true;
     };
-  }, [accessToken, districtCode, selectedIso?.settlement_code, avoidSuspectedBlockages, passes.length]);
+  }, [accessToken, districtCode, selectedIso?.settlement_code, avoidSuspectedBlockages, passes, liveTick]);
 
   const highlightedRouteSegments = evacuationPlan
     ? {
@@ -137,21 +152,30 @@ export function CommanderOverview({
     (r) => r.verification_status === "unverified"
   ).length;
 
-  // Unified chronological operational timeline from real actions & reports
+  // Unified chronological timeline with friendly village names & task statuses
+  const villageNameByCode = new Map(isolation.map((i) => [i.settlement_code, i.settlement_name]));
+  const statusLabels: Record<string, string> = {
+    open: "New",
+    acknowledged: "Seen",
+    dispatched: "Team Sent",
+    verified: "Done",
+    closed: "Closed",
+  };
   const timeline = [
     ...actions.slice(0, 4).map((a) => ({
       id: `act-${a.id}`,
       time: a.updated_at,
-      kind: `Action · ${a.status}`,
+      kind: `Task · ${statusLabels[a.status] ?? a.status}`,
       title: a.title,
-      settlement: a.settlement_code,
+      settlement: villageNameByCode.get(a.settlement_code) ?? a.settlement_code,
     })),
     ...reports.slice(0, 4).map((r) => ({
       id: `rep-${r.id}`,
       time: r.created_at,
-      kind: r.verification_status === "responder_verified" ? "Verified Report" : "Unverified Report",
+      kind: r.verification_status === "responder_verified" ? "Confirmed Report" : "New Report",
       title: r.title,
-      settlement: r.settlement_code ?? districtCode,
+      settlement:
+        (r.settlement_code && villageNameByCode.get(r.settlement_code)) || "Lahaul-Spiti",
     })),
   ]
     .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime())
@@ -183,13 +207,13 @@ export function CommanderOverview({
       <div className="flex flex-col gap-3 rounded-2xl border border-canvas-border bg-white px-4 py-3.5 shadow-instrument lg:flex-row lg:items-center lg:justify-between">
         <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4 sm:gap-0 sm:divide-x sm:divide-canvas-border">
           <div className="sm:pr-5">
-            <span className="text-ink-muted">Weather Feed</span>
+            <span className="text-ink-muted">Weather</span>
             <p className="mt-0.5 font-mono font-semibold tabular-nums text-ink-primary">
-              {freshWeatherCount}/{weather.length} fresh
+              {freshWeatherCount}/{weather.length} updated
             </p>
           </div>
           <div className="sm:px-5">
-            <span className="text-ink-muted">Closed Passes</span>
+            <span className="text-ink-muted">Closed Roads</span>
             <p
               className={`mt-0.5 font-mono font-semibold tabular-nums ${
                 closedPassCount > 0 ? "text-signal-critical" : "text-ink-primary"
@@ -209,7 +233,7 @@ export function CommanderOverview({
             </p>
           </div>
           <div className="sm:pl-5">
-            <span className="text-ink-muted">Pending Reports</span>
+            <span className="text-ink-muted">New Reports</span>
             <p
               className={`mt-0.5 font-mono font-semibold tabular-nums ${
                 unverifiedReportsCount > 0 ? "text-signal-amber" : "text-ink-primary"
@@ -244,7 +268,7 @@ export function CommanderOverview({
               }`}
             >
               <Box className="h-3.5 w-3.5" />
-              3D Terrain
+              3D View
             </button>
           </div>
           <SecondaryButton
@@ -254,7 +278,7 @@ export function CommanderOverview({
             className="min-h-[40px] px-3.5 text-xs"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
-            Sync Weather
+            Update Weather
           </SecondaryButton>
           <PrimaryButton
             type="button"
@@ -262,7 +286,7 @@ export function CommanderOverview({
             onClick={() => void handleEvalAlerts()}
             className="min-h-[40px] px-3.5 text-xs"
           >
-            Evaluate Alerts
+            Check Alerts
           </PrimaryButton>
         </div>
       </div>
@@ -274,6 +298,7 @@ export function CommanderOverview({
             <HimalayanMap
               geojson={geojson}
               isolation={isolation}
+              weather={weather}
               reports={reports}
               riskZones={intelligence?.settlement_risk_zones ?? []}
               blockedRoads={intelligence?.blocked_roads ?? []}
@@ -281,12 +306,13 @@ export function CommanderOverview({
               showRiskHalos={showRiskHalos}
               selectedSettlementCode={selectedIso?.settlement_code}
               onSelectSettlement={setSelectedCode}
+              liveTick={liveTick}
             />
           ) : (
             <Suspense
               fallback={
                 <div className="flex h-[460px] items-center justify-center rounded-2xl border border-canvas-border bg-white text-xs text-ink-secondary shadow-instrument sm:h-[540px]">
-                  Loading 3D Himalayan Terrain Engine...
+                  Loading 3D Mountain View...
                 </div>
               }
             >
@@ -319,18 +345,14 @@ export function CommanderOverview({
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-ink-secondary">
-                    Isolation risk{" "}
-                    <strong className="font-mono tabular-nums text-ink-primary">
-                      {selectedIso.risk_score}/100 ({selectedIso.risk_band})
-                    </strong>{" "}
-                    · Confidence{" "}
-                    <strong className="font-mono tabular-nums">
-                      {Math.round(selectedIso.confidence * 100)}%
+                    Cut-Off Risk:{" "}
+                    <strong className="text-ink-primary">
+                      {friendlyRiskBand(selectedIso.risk_band)} ({Math.round(selectedIso.risk_score)}/100)
                     </strong>
                     {selectedWeather?.latest_snapshot && (
                       <>
                         {" "}
-                        · Forecast{" "}
+                        · Weather{" "}
                         <strong className="font-mono tabular-nums">
                           {selectedWeather.latest_snapshot.temperature_c.toFixed(1)}°C
                         </strong>
@@ -352,7 +374,7 @@ export function CommanderOverview({
                     unitSummary={
                       cat.current_quantity !== null
                         ? `${cat.current_quantity} ${cat.unit}`
-                        : "Inventory not recorded"
+                        : "Stock not entered yet"
                     }
                   />
                 ))}
@@ -360,7 +382,7 @@ export function CommanderOverview({
 
               {selectedIso.data_limitations.length > 0 && (
                 <p className="mt-4 rounded-xl bg-canvas-rail px-3.5 py-2.5 text-xs text-ink-secondary">
-                  <strong>Data limitations:</strong> {selectedIso.data_limitations.join(" · ")}
+                  <strong>Missing info:</strong> {selectedIso.data_limitations.join(" · ")}
                 </p>
               )}
             </section>
@@ -398,8 +420,8 @@ export function CommanderOverview({
             </div>
             {alerts.length === 0 ? (
               <p className="mt-3 text-xs leading-relaxed text-ink-secondary">
-                No active critical alerts. Run Evaluate Alerts after recording demographics, stock,
-                or weather updates.
+                No urgent alerts right now. Tap &ldquo;Check Alerts&rdquo; after updating weather or
+                village stock.
               </p>
             ) : (
               <div className="mt-3 divide-y divide-canvas-border">
@@ -421,8 +443,8 @@ export function CommanderOverview({
           {/* Settlement Isolation Overview (Click to inspect on map) */}
           <section className="rounded-2xl border border-canvas-border bg-canvas-rail p-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-ink-primary">Settlement Isolation</h2>
-              <span className="text-[11px] text-ink-muted">Click to inspect</span>
+              <h2 className="text-sm font-semibold text-ink-primary">Villages at Risk</h2>
+              <span className="text-[11px] text-ink-muted">Tap a village</span>
             </div>
             <div className="mt-3 space-y-1.5">
               {isolation.map((item) => {
@@ -469,11 +491,11 @@ export function CommanderOverview({
           <section className="rounded-2xl border border-canvas-border bg-white p-4 shadow-instrument">
             <h2 className="flex items-center gap-1.5 text-sm font-semibold text-ink-primary">
               <Clock className="h-4 w-4 text-sepal-ink" />
-              Operational Timeline
+              Recent Updates
             </h2>
             {timeline.length === 0 ? (
               <p className="mt-3 text-xs text-ink-secondary">
-                No field reports or command actions logged yet in this session.
+                No reports or tasks added yet today.
               </p>
             ) : (
               <ol className="mt-3 space-y-3 border-l border-sepal-rule pl-3.5">
