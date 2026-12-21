@@ -150,6 +150,8 @@ def test_lambda_handlers_importable_and_worker_resolves_rds_secret_in_production
             "postgresql+psycopg://frostline:s3cr%40t@rds.internal:5432/frostline?sslmode=require",
         )
 
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL_SYNC", raising=False)
     monkeypatch.setattr(config_mod, "_resolve_db_urls_from_secrets_manager", _fake_resolve)
     settings = config_mod.Settings(
         _env_file=None,
