@@ -49,7 +49,7 @@ async def db_session(test_engine) -> AsyncGenerator[AsyncSession, None]:
             text(
                 "TRUNCATE TABLE processed_events, domain_outbox_events, "
                 "visual_reports, visual_incident_clusters, "
-                "report_validations, community_reports, agent_messages, "
+                "community_messages, report_validations, community_reports, agent_messages, "
                 "agent_conversations, action_status_history, operational_actions, "
                 "operational_alerts, simulation_runs, isolation_assessments, "
                 "inventory_transactions, depot_inventories, settlement_inventories, "

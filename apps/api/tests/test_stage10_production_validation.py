@@ -343,12 +343,26 @@ async def test_stage10_failure_injection_db_outage_and_security_abuse_defenses(
 
 @pytest.mark.asyncio
 async def test_stage10_realistic_concurrent_load_benchmark_meets_slo(
-    client: AsyncClient,
+    test_engine,
     seeded_users: dict[str, User],
     make_auth_headers,
 ) -> None:
     """Measure p50/p95/max latency across concurrent read endpoints under burst load."""
+    from httpx import ASGITransport
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from frostline.db.session import get_db_session
+    from frostline.main import create_app
+
     cmd_h = make_auth_headers(seeded_users["commander"])
+    sf = async_sessionmaker(test_engine, expire_on_commit=False)
+    app = create_app()
+
+    async def _per_request_db():
+        async with sf() as s:
+            yield s
+
+    app.dependency_overrides[get_db_session] = _per_request_db
 
     endpoints = [
         ("/api/v1/health", None),
@@ -362,18 +376,19 @@ async def test_stage10_realistic_concurrent_load_benchmark_meets_slo(
         ("/api/v1/geo/districts/IN-HP-LS/offline-pack", None),
     ]
 
-    # Run 36 concurrent requests (6 rounds x 6 core endpoints)
+    # Run 36 concurrent requests (6 rounds x 6 core endpoints) with isolated per-request sessions
     latencies_ms: dict[str, list[float]] = {ep[0]: [] for ep in endpoints}
     t_wall_start = time.perf_counter()
 
-    async def _hit(path: str, headers: dict[str, str] | None) -> int:
-        t0 = time.perf_counter()
-        resp = await client.get(path, headers=headers)
-        latencies_ms[path].append((time.perf_counter() - t0) * 1000.0)
-        return resp.status_code
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as ac:
+        async def _hit(path: str, headers: dict[str, str] | None) -> int:
+            t0 = time.perf_counter()
+            resp = await ac.get(path, headers=headers)
+            latencies_ms[path].append((time.perf_counter() - t0) * 1000.0)
+            return resp.status_code
 
-    tasks = [_hit(path, hdrs) for _ in range(6) for path, hdrs in endpoints]
-    statuses = await asyncio.gather(*tasks)
+        tasks = [_hit(path, hdrs) for _ in range(6) for path, hdrs in endpoints]
+        statuses = await asyncio.gather(*tasks)
     wall_s = time.perf_counter() - t_wall_start
 
     # Zero errors under 36-request burst

@@ -69,7 +69,7 @@ jobs:
 
       - name: Trivy gate — API image (HIGH/CRITICAL, ignore unfixed)
         if: ${{ github.event.inputs.rollback_image_tag == '' }}
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: frostline-api:predeploy
           vuln-type: os,library
@@ -79,7 +79,7 @@ jobs:
 
       - name: Trivy gate — Lambda worker image (HIGH/CRITICAL, ignore unfixed)
         if: ${{ github.event.inputs.rollback_image_tag == '' }}
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: frostline-workers:predeploy
           vuln-type: os,library

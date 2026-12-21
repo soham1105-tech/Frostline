@@ -56,7 +56,7 @@ jobs:
           uv run alembic upgrade head
       - name: Run Pytest suite
         working-directory: apps/api
-        run: uv run pytest -v
+        run: uv run pytest -v --tb=short
 
   web:
     name: Web Typecheck, Lint, Test & PWA Build
@@ -152,7 +152,7 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
 
       - name: Scan repository for hardcoded secrets & Dockerfile/IaC misconfigurations (Trivy)
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -166,7 +166,7 @@ jobs:
           docker build -f apps/api/Dockerfile.lambda -t frostline-workers:ci apps/api
 
       - name: Trivy scan API container image (HIGH/CRITICAL)
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: frostline-api:ci
           vuln-type: os,library
@@ -175,7 +175,7 @@ jobs:
           exit-code: "1"
 
       - name: Trivy scan Lambda worker container image (HIGH/CRITICAL)
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: frostline-workers:ci
           vuln-type: os,library
