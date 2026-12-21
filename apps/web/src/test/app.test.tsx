@@ -61,4 +61,54 @@ describe("FROSTLINE Command Foundation Shell", () => {
 
     vi.unstubAllGlobals();
   });
+
+  it("switches cleanly to 6-digit email verification screen when Cognito OTP is enabled", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/auth/config")) {
+          return new Response(
+            JSON.stringify({ cognito_enabled: true, email_verification_required: true }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        if (url.endsWith("/auth/cognito/register")) {
+          return new Response(
+            JSON.stringify({
+              email: "judge@example.com",
+              email_verification_required: true,
+              message: "We sent a 6-digit verification code to your email.",
+            }),
+            { status: 201, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response(JSON.stringify({ status: "ok" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      })
+    );
+
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /create account/i }));
+    expect(
+      await screen.findByText(/We'll send a 6-digit code to verify your email/i)
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: "Test Judge" } });
+    fireEvent.change(screen.getByLabelText(/email address/i), {
+      target: { value: "judge@example.com" },
+    });
+    fireEvent.change(screen.getByLabelText(/password/i), {
+      target: { value: "WinterSafePass!2026" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /create account/i }));
+
+    expect(await screen.findByRole("heading", { name: /Verify Your Email/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/6-Digit Email Code/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Resend verification code/i })).toBeInTheDocument();
+
+    vi.unstubAllGlobals();
+  });
 });

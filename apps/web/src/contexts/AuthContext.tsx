@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  cognitoLoginRequest,
   loginRequest,
   logoutRequest,
   refreshRequest,
@@ -23,7 +24,7 @@ interface SessionState {
 
 interface AuthContextValue {
   session: SessionState | null;
-  signIn: (email: string, password: string) => Promise<void>;
+  signIn: (email: string, password: string, useCognito?: boolean) => Promise<void>;
   register: (payload: {
     email: string;
     full_name: string;
@@ -78,8 +79,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = useCallback(
-    async (email: string, password: string) => {
-      const resp = await loginRequest(email, password);
+    async (email: string, password: string, useCognito = false) => {
+      const resp = useCognito
+        ? await cognitoLoginRequest(email, password)
+        : await loginRequest(email, password);
       applySession(toSessionState(resp));
     },
     [applySession]

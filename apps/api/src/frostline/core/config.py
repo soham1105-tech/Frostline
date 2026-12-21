@@ -98,6 +98,8 @@ class Settings(BaseSettings):
 
     aws_region: str = Field(default="ap-south-1", alias="AWS_REGION")
     aws_endpoint_url: str | None = Field(default=None, alias="AWS_ENDPOINT_URL")
+    cognito_user_pool_id: str | None = Field(default=None, alias="COGNITO_USER_POOL_ID")
+    cognito_client_id: str | None = Field(default=None, alias="COGNITO_CLIENT_ID")
     bedrock_model_id: str = Field(
         default="anthropic.claude-3-5-sonnet-20241022-v2:0",
         alias="BEDROCK_MODEL_ID",
@@ -223,6 +225,10 @@ class Settings(BaseSettings):
                         "for SSE-KMS encryption."
                     )
         return self
+
+    @property
+    def cognito_enabled(self) -> bool:
+        return bool(self.cognito_user_pool_id and self.cognito_client_id)
 
     @property
     def cors_origin_list(self) -> list[str]:

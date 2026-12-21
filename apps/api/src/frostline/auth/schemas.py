@@ -67,3 +67,29 @@ class DistrictScopeCheckResponse(BaseModel):
     region_code: str
     access_granted: bool
     actor_role: UserRole
+
+
+class AuthConfigResponse(BaseModel):
+    cognito_enabled: bool
+    email_verification_required: bool
+
+
+class CognitoRegisterResponse(BaseModel):
+    email: EmailStr
+    email_verification_required: bool = True
+    message: str
+
+
+class CognitoConfirmRequest(BaseModel):
+    email: EmailStr
+    code: str = Field(min_length=4, max_length=12)
+
+
+class CognitoConfirmResponse(BaseModel):
+    email: EmailStr
+    verified: bool = True
+    message: str
+
+
+class CognitoResendRequest(BaseModel):
+    email: EmailStr

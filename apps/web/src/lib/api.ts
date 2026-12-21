@@ -421,6 +421,69 @@ export async function registerRequest(payload: {
   );
 }
 
+export interface AuthConfigResponse {
+  cognito_enabled: boolean;
+  email_verification_required: boolean;
+}
+
+export async function fetchAuthConfig(): Promise<AuthConfigResponse> {
+  return parseResponse(await fetch(`${API_BASE_URL}/auth/config`));
+}
+
+export async function cognitoRegisterRequest(payload: {
+  email: string;
+  full_name: string;
+  password: string;
+  district_code: string;
+  role?: "citizen" | "field_responder" | "commander";
+}): Promise<{ email: string; email_verification_required: boolean; message: string }> {
+  return parseResponse(
+    await fetch(`${API_BASE_URL}/auth/cognito/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })
+  );
+}
+
+export async function cognitoConfirmRequest(payload: {
+  email: string;
+  code: string;
+}): Promise<{ email: string; verified: boolean; message: string }> {
+  return parseResponse(
+    await fetch(`${API_BASE_URL}/auth/cognito/confirm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })
+  );
+}
+
+export async function cognitoResendRequest(
+  email: string
+): Promise<{ email: string; email_verification_required: boolean; message: string }> {
+  return parseResponse(
+    await fetch(`${API_BASE_URL}/auth/cognito/resend`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    })
+  );
+}
+
+export async function cognitoLoginRequest(
+  email: string,
+  password: string
+): Promise<AuthTokenResponse> {
+  return parseResponse(
+    await fetch(`${API_BASE_URL}/auth/cognito/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    })
+  );
+}
+
 export interface DistrictCitizenSummary {
   id: string;
   full_name: string;

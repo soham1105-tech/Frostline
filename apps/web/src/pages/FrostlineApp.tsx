@@ -29,6 +29,10 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import {
   ApiClientError,
+  cognitoConfirmRequest,
+  cognitoRegisterRequest,
+  cognitoResendRequest,
+  fetchAuthConfig,
   fetchDistrictPriorities,
   fetchDistrictShortages,
   fetchDistrictWeather,
@@ -65,10 +69,12 @@ export function FrostlineApp() {
   const { t } = useTranslation();
   const { session, signIn, register, signOut } = useAuth();
 
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "register" | "verify">("login");
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
+  const [verifyCode, setVerifyCode] = useState("");
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [signupRole, setSignupRole] = useState<"citizen" | "field_responder" | "commander">(
     "citizen"
   );
@@ -99,6 +105,12 @@ export function FrostlineApp() {
 
   const healthQuery = useQuery({ queryKey: ["system", "health"], queryFn: fetchHealth, retry: 1 });
   const readyQuery = useQuery({ queryKey: ["system", "ready"], queryFn: fetchReadiness, retry: 1 });
+  const authConfigQuery = useQuery({
+    queryKey: ["auth", "config"],
+    queryFn: fetchAuthConfig,
+    retry: 0,
+  });
+  const cognitoEnabled = Boolean(authConfigQuery.data?.email_verification_required);
 
   const districtCode = session?.user.district_code ?? "IN-HP-LS";
   const role = session?.user.role;
@@ -220,14 +232,51 @@ export function FrostlineApp() {
   async function handleAuthSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setAuthError(null);
+    setAuthNotice(null);
     setSubmitting(true);
     try {
+      if (mode === "verify") {
+        await cognitoConfirmRequest({ email: email.trim(), code: verifyCode.trim() });
+        setVerifyCode("");
+        if (password) {
+          await signIn(email.trim(), password, true);
+          setPassword("");
+          setCitizenTab("warnings");
+          setResponderTab("field");
+          setCommandTab("map");
+        } else {
+          setMode("login");
+          setAuthNotice("Email verified! Sign in with your password.");
+        }
+        return;
+      }
+
       if (mode === "login") {
-        await signIn(email, password);
+        try {
+          await signIn(email.trim(), password, cognitoEnabled);
+        } catch (err) {
+          if (err instanceof ApiClientError && err.code === "email_not_verified") {
+            setMode("verify");
+            setAuthNotice("Please enter the 6-digit code sent to your email.");
+            return;
+          }
+          throw err;
+        }
+      } else if (cognitoEnabled) {
+        const res = await cognitoRegisterRequest({
+          email: email.trim(),
+          full_name: fullName.trim(),
+          password,
+          district_code: "IN-HP-LS",
+          role: signupRole,
+        });
+        setAuthNotice(res.message);
+        setMode("verify");
+        return;
       } else {
         await register({
-          email,
-          full_name: fullName,
+          email: email.trim(),
+          full_name: fullName.trim(),
           password,
           district_code: "IN-HP-LS",
           role: signupRole,
@@ -245,6 +294,19 @@ export function FrostlineApp() {
       );
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleResendCode() {
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      const res = await cognitoResendRequest(email.trim());
+      setAuthNotice(res.message);
+    } catch (err) {
+      setAuthError(
+        err instanceof ApiClientError ? err.message : "Could not resend code right now."
+      );
     }
   }
 
@@ -523,16 +585,25 @@ export function FrostlineApp() {
                 <div className="flex items-center justify-between border-b border-canvas-border pb-4">
                   <div>
                     <h2 className="text-lg font-semibold text-ink-primary">
-                      {mode === "login" ? t("app.signIn") : t("app.register")}
+                      {mode === "verify"
+                        ? "Verify Your Email"
+                        : mode === "login"
+                          ? t("app.signIn")
+                          : t("app.register")}
                     </h2>
                     <p className="mt-0.5 text-xs text-ink-secondary">
-                      For local residents, field officers &amp; district officers
+                      {mode === "verify"
+                        ? `Enter the 6-digit code sent to ${email}`
+                        : cognitoEnabled && mode === "register"
+                          ? "We'll send a 6-digit code to verify your email"
+                          : "For local residents, field officers & district officers"}
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
                       setAuthError(null);
+                      setAuthNotice(null);
                       setMode(mode === "login" ? "register" : "login");
                     }}
                     className="btn-press min-h-[44px] shrink-0 whitespace-nowrap rounded-xl px-3 text-xs font-semibold text-sepal-ink hover:bg-sepal-soft"
@@ -542,83 +613,130 @@ export function FrostlineApp() {
                 </div>
 
                 <form onSubmit={handleAuthSubmit} className="mt-5 space-y-4">
-                  {mode === "register" && (
+                  {mode === "verify" ? (
                     <>
                       <div>
                         <label
-                          htmlFor="fullName"
+                          htmlFor="verifyCode"
                           className="block text-xs font-semibold text-ink-secondary"
                         >
-                          Full Name
+                          6-Digit Email Code
                         </label>
                         <input
-                          id="fullName"
+                          id="verifyCode"
                           type="text"
+                          inputMode="numeric"
                           required
-                          minLength={2}
-                          value={fullName}
-                          onChange={(e) => setFullName(e.target.value)}
+                          minLength={4}
+                          maxLength={12}
+                          autoComplete="one-time-code"
+                          placeholder="123456"
+                          value={verifyCode}
+                          onChange={(e) => setVerifyCode(e.target.value)}
+                          className="mt-1.5 min-h-[48px] w-full rounded-xl border border-canvas-border bg-white px-3.5 text-center font-mono text-lg tracking-widest text-ink-primary"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleResendCode()}
+                        className="text-xs font-semibold text-sepal-ink underline underline-offset-2"
+                      >
+                        Resend verification code
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      {mode === "register" && (
+                        <>
+                          <div>
+                            <label
+                              htmlFor="fullName"
+                              className="block text-xs font-semibold text-ink-secondary"
+                            >
+                              Full Name
+                            </label>
+                            <input
+                              id="fullName"
+                              type="text"
+                              required
+                              minLength={2}
+                              value={fullName}
+                              onChange={(e) => setFullName(e.target.value)}
+                              className="mt-1.5 min-h-[46px] w-full rounded-xl border border-canvas-border bg-white px-3.5 text-sm text-ink-primary"
+                            />
+                          </div>
+
+                          <div>
+                            <label
+                              htmlFor="signupRole"
+                              className="block text-xs font-semibold text-ink-secondary"
+                            >
+                              Account Type
+                            </label>
+                            <select
+                              id="signupRole"
+                              name="role"
+                              value={signupRole}
+                              onChange={(e) =>
+                                setSignupRole(
+                                  e.target.value as "citizen" | "field_responder" | "commander"
+                                )
+                              }
+                              className="mt-1.5 min-h-[46px] w-full rounded-xl border border-canvas-border bg-white px-3.5 text-sm text-ink-primary"
+                            >
+                              <option value="citizen">Citizen (Local Resident)</option>
+                              <option value="field_responder">Responder (Field Officer)</option>
+                              <option value="commander">Commander (District Officer)</option>
+                            </select>
+                          </div>
+                        </>
+                      )}
+
+                      <div>
+                        <label
+                          htmlFor="email"
+                          className="block text-xs font-semibold text-ink-secondary"
+                        >
+                          Email Address
+                        </label>
+                        <input
+                          id="email"
+                          type="email"
+                          required
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
                           className="mt-1.5 min-h-[46px] w-full rounded-xl border border-canvas-border bg-white px-3.5 text-sm text-ink-primary"
                         />
                       </div>
 
                       <div>
                         <label
-                          htmlFor="signupRole"
+                          htmlFor="password"
                           className="block text-xs font-semibold text-ink-secondary"
                         >
-                          Account Type
+                          Password
                         </label>
-                        <select
-                          id="signupRole"
-                          name="role"
-                          value={signupRole}
-                          onChange={(e) =>
-                            setSignupRole(
-                              e.target.value as "citizen" | "field_responder" | "commander"
-                            )
-                          }
+                        <input
+                          id="password"
+                          type="password"
+                          required
+                          minLength={mode === "register" ? 10 : 1}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
                           className="mt-1.5 min-h-[46px] w-full rounded-xl border border-canvas-border bg-white px-3.5 text-sm text-ink-primary"
-                        >
-                          <option value="citizen">Citizen (Local Resident)</option>
-                          <option value="field_responder">Responder (Field Officer)</option>
-                          <option value="commander">Commander (District Officer)</option>
-                        </select>
+                        />
                       </div>
                     </>
                   )}
 
-                  <div>
-                    <label htmlFor="email" className="block text-xs font-semibold text-ink-secondary">
-                      Email Address
-                    </label>
-                    <input
-                      id="email"
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      className="mt-1.5 min-h-[46px] w-full rounded-xl border border-canvas-border bg-white px-3.5 text-sm text-ink-primary"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="password"
-                      className="block text-xs font-semibold text-ink-secondary"
+                  {authNotice && (
+                    <p
+                      role="status"
+                      className="rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900"
                     >
-                      Password
-                    </label>
-                    <input
-                      id="password"
-                      type="password"
-                      required
-                      minLength={mode === "register" ? 10 : 1}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      className="mt-1.5 min-h-[46px] w-full rounded-xl border border-canvas-border bg-white px-3.5 text-sm text-ink-primary"
-                    />
-                  </div>
+                      {authNotice}
+                    </p>
+                  )}
 
                   {authError && (
                     <p
@@ -632,9 +750,11 @@ export function FrostlineApp() {
                   <PrimaryButton type="submit" disabled={submitting} className="min-h-[50px] w-full">
                     {submitting
                       ? "Please wait..."
-                      : mode === "login"
-                        ? t("app.signIn")
-                        : t("app.register")}
+                      : mode === "verify"
+                        ? "Verify Email & Sign In"
+                        : mode === "login"
+                          ? t("app.signIn")
+                          : t("app.register")}
                   </PrimaryButton>
                 </form>
               </div>
