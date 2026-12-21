@@ -56,7 +56,15 @@ jobs:
           uv run alembic upgrade head
       - name: Run Pytest suite
         working-directory: apps/api
-        run: uv run pytest -v --tb=short
+        run: |
+          set -o pipefail
+          uv run pytest -v --tb=short 2>&1 | tee /tmp/pytest.log || {
+            echo "=== PYTEST FAILURE ANNOTATION ==="
+            FAILED_LINES=$(grep -E "^(FAILED|ERROR) " /tmp/pytest.log | tr '\n' ' | ' | head -c 500)
+            SHORT_ERR=$(tail -n 25 /tmp/pytest.log | tr '\n' ' ' | sed 's/%/%25/g' | head -c 700)
+            echo "::error title=Pytest Failed::${FAILED_LINES} :: ${SHORT_ERR}"
+            exit 1
+          }
 
   web:
     name: Web Typecheck, Lint, Test & PWA Build
@@ -158,6 +166,7 @@ jobs:
           scan-ref: .
           scanners: secret,misconfig
           severity: HIGH,CRITICAL
+          trivyignores: .trivyignore.yaml
           exit-code: "1"
 
       - name: Build & scan API and Lambda worker container images (Trivy)

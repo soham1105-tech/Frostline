@@ -26,5 +26,8 @@ ENV PYTHONUNBUFFERED=1 \
 
 COPY --from=builder "${LAMBDA_TASK_ROOT}" "${LAMBDA_TASK_ROOT}"
 
+# Run as non-root UID (fixes Trivy DS-0002; AWS Lambda runtime executes as non-root sandbox user).
+USER 1000
+
 # Default entrypoint; each Lambda function overrides ImageConfig.Command in AWS CDK.
 CMD ["frostline.weather.worker.lambda_handler"]

@@ -1,0 +1,35 @@
+# Documented Trivy IaC baseline exceptions for headless AWS CDK template synthesis.
+# ZERO secret findings and ZERO Dockerfile findings are suppressed.
+misconfigurations:
+  - id: AWS-0011
+    paths:
+      - "infra/aws-cdk/cdk.out/*.template.json"
+    statement: "Static PWA CloudFront distribution intentionally omits CloudFront WAF (API ALB attaches WAFv2)."
+  - id: AWS-0013
+    paths:
+      - "infra/aws-cdk/cdk.out/*.template.json"
+    statement: "Default *.cloudfront.net certificate in headless CI synth enforces CloudFront minimum protocol policy."
+  - id: AWS-0036
+    paths:
+      - "infra/aws-cdk/cdk.out/*.template.json"
+    statement: "False positive: FROSTLINE_DB_SECRET_ARN is a Secrets Manager ARN reference, not a plaintext secret."
+  - id: AWS-0053
+    paths:
+      - "infra/aws-cdk/cdk.out/*.template.json"
+    statement: "API Application Load Balancer is intentionally internet-facing behind AWS WAFv2."
+  - id: AWS-0054
+    paths:
+      - "infra/aws-cdk/cdk.out/*.template.json"
+    statement: "HTTP listener is synthesized only when no custom ACM certificateArn context is supplied in CI."
+  - id: AWS-0104
+    paths:
+      - "infra/aws-cdk/cdk.out/*.template.json"
+    statement: "API/Worker security groups permit outbound HTTPS to AWS Bedrock, S3, EventBridge, and Open-Meteo."
+  - id: AWS-0132
+    paths:
+      - "infra/aws-cdk/cdk.out/*.template.json"
+    statement: "Public static PWA bucket uses SSE-S3 (AES256) for CloudFront OAC compatibility; evidence S3 uses SSE-KMS."
+  - id: AWS-0164
+    paths:
+      - "infra/aws-cdk/cdk.out/*.template.json"
+    statement: "Public subnets for NAT/ALB intentionally associate public IP addresses."
